@@ -1,7 +1,8 @@
 # -*- coding: utf-8 -*-
 # PPCA/UnB — Tarefa 3 (Ames Housing)
 # ANOVA em SalePrice / Preço de venda — com escolha automática do teste e pós-hoc
-# Compatível com base original (EN) e traduzida (PT). Inclui menu rápido e extras como dropdowns.
+# Compatível com base original (EN) e traduzida (PT). Inclui menu rápido, extras como dropdowns,
+# limite de 5 etiquetas e gráficos sem opção de upload/download.
 
 import os, io, math, re, unicodedata, traceback
 from typing import Optional, List, Tuple, Dict
@@ -11,7 +12,7 @@ import pandas as pd
 import gradio as gr
 
 import matplotlib
-matplotlib.use("Agg")  # obrigatório em ambientes headless (HF Spaces)
+matplotlib.use("Agg")  # necessário em ambiente headless
 import matplotlib.pyplot as plt
 from PIL import Image
 
@@ -22,7 +23,7 @@ from statsmodels.stats.anova import anova_lm
 from statsmodels.stats.multicomp import pairwise_tukeyhsd
 from statsmodels.stats.oneway import anova_oneway  # Welch
 
-import scikit_posthocs as sp  # fallback para pingouin adiante
+import scikit_posthocs as sp  # se posthoc_gameshowell não existir, caímos no pingouin
 
 # =============== CONFIG ===============
 
@@ -162,7 +163,7 @@ def resolve_feature(display_or_column: str, df: pd.DataFrame) -> Optional[str]:
             if _norm(al) in normmap:
                 return normmap[_norm(al)]
 
-    # compatibilidade com nomes EN comuns
+    # nomes EN comuns
     for al in LEGACY_TAGS_EN:
         if _norm(display_or_column) == _norm(al) and _norm(al) in normmap:
             return normmap[_norm(al)]
@@ -402,9 +403,9 @@ Se violados, usa **alternativas robustas** (Welch, Kruskal–Wallis) e **pós-ho
 
 **Como usar:**
 1) Carregue a base (EN ou PT).  
-2) Selecione até **3 características** pelas **etiquetas**; use o **menu rápido** e/ou os **extras**.  
+2) Selecione até **5 etiquetas**; use também o **menu rápido** e/ou os **extras**.  
 3) Ajuste **Top-N** (máx. de níveis) para categorias com muitos níveis (ex.: Bairro).  
-4) Clique **Rodar** para ver EDA, teste global e pós-hoc.
+4) Clique **RODAR** para ver EDA, teste global e pós-hoc.
 """
 
 FOOTER_MD = """
@@ -429,7 +430,6 @@ label.svelte-1ipelgc input[type="checkbox"] + span {
 def ui_run(arquivo, max_niveis, alpha, do_ks, chosen_tags, menu_rapido, extra1, extra2):
     df, msg = carregar_dados(arquivo)
     if df is None:
-        # devolve placeholders + listas vazias para choices
         return (msg, None, None,
                 "", None, None, None, None, "",
                 "", None, None, None, None, "",
@@ -447,12 +447,19 @@ def ui_run(arquivo, max_niveis, alpha, do_ks, chosen_tags, menu_rapido, extra1, 
     resumo, hist_np, box_np = eda_basica(df, target_col)
     status = msg + "\n\n" + resumo
 
-    # etiquetas disponíveis e sugestões para extras (dinâmicos com o DF)
+    # etiquetas disponíveis e sugestões para extras (dinâmicos)
     display_tags, extra_choices = build_available_tags(df, max_card=int(max_niveis))
 
-    # montar lista de features (até 3): etiquetas + menu rápido + extras
+    # --- LIMITE DE 5 ETIQUETAS ---
+    selected = list(chosen_tags or [])
+    note = ""
+    if len(selected) > 5:
+        note = _msg_warn(f"Você selecionou {len(selected)} etiquetas; apenas as 5 primeiras foram consideradas.")
+        selected = selected[:5]
+
+    # montar lista de features (etiquetas + menu rápido + extras)
     features_in = []
-    for lab in (chosen_tags or []):
+    for lab in selected:
         features_in.append(lab)
     if menu_rapido:
         features_in.append(menu_rapido)
@@ -466,11 +473,11 @@ def ui_run(arquivo, max_niveis, alpha, do_ks, chosen_tags, menu_rapido, extra1, 
         col = resolve_feature(lab, df)
         if col and col not in features_cols:
             features_cols.append(col)
-    features_cols = features_cols[:3]
+    # ainda garante no máximo 5
+    features_cols = features_cols[:5]
 
     outs = []
-    for col in features_cols:
-        # tenta achar um rótulo "bonito" em PT; se não achar, usa o nome da coluna
+    for col in features_cols[:3]:  # mostramos 3 blocos
         label = next((d for d, aliases in FEATURE_ALIASES.items()
                       if col in [resolve_feature(a, df) for a in aliases]), col)
         outs.append(analisar_caracteristica(df, label, target_col, int(max_niveis), float(alpha), bool(do_ks)))
@@ -481,6 +488,9 @@ def ui_run(arquivo, max_niveis, alpha, do_ks, chosen_tags, menu_rapido, extra1, 
     (t2, b2, q2, tab2, ph2, csv2a, csv2b, r2), \
     (t3, b3, q3, tab3, ph3, csv3a, csv3b, r3) = outs[:3]
 
+    if note:
+        status = status + "\n\n" + note
+
     # devolve também as listas para atualizar os choices dinâmicos
     return (
         status, hist_np, box_np,
@@ -488,8 +498,8 @@ def ui_run(arquivo, max_niveis, alpha, do_ks, chosen_tags, menu_rapido, extra1, 
         t2, b2, q2, tab2, ph2, r2,
         t3, b3, q3, tab3, ph3, r3,
         display_tags,     # choices do CheckboxGroup (etiquetas PT)
-        display_tags,     # choices do menu rápido (mesma lista de exibição)
-        extra_choices     # choices dos extras (nomes reais de colunas categóricas)
+        display_tags,     # choices do menu rápido (mesma lista)
+        extra_choices     # choices dos extras (colunas categóricas reais)
     )
 
 # ============== UI BUILD ==============
@@ -511,14 +521,17 @@ with gr.Blocks(title="ANOVA — Ames Housing (UnB/PPCA)", css=CUSTOM_CSS) as dem
             alpha = gr.Slider(0.001, 0.10, value=0.05, step=0.001, label="Nível de significância (α)")
             do_ks = gr.Checkbox(value=False, label="Rodar KS nos resíduos (diagnóstico extra)")
 
-            gr.Markdown("### Escolha por **etiquetas** (até 3) ou use o **menu rápido** / **extras**:")
+            gr.Markdown("### Escolha por **etiquetas** (até 5) ou use o **menu rápido** / **extras**:")
             tags = gr.CheckboxGroup(choices=list(FEATURE_ALIASES.keys()), label="Etiquetas de características (PT)")
 
+            # >>> Botão imediatamente após as etiquetas <<<
+            btn = gr.Button("RODAR", variant="primary")
+
+            # Depois do botão, o menu rápido e os extras
             menu_rapido = gr.Dropdown(
                 choices=[], label="Características do imóvel (menu rápido)",
                 multiselect=False, allow_custom_value=False
             )
-
             extra1 = gr.Dropdown(
                 choices=[], label="Característica extra 1 (pode digitar outro nome)",
                 multiselect=False, allow_custom_value=True
@@ -528,13 +541,13 @@ with gr.Blocks(title="ANOVA — Ames Housing (UnB/PPCA)", css=CUSTOM_CSS) as dem
                 multiselect=False, allow_custom_value=True
             )
 
-            btn = gr.Button("Rodar", variant="primary")
-
         with gr.Column(scale=2):
             status_md = gr.Markdown()
             gr.Markdown("### EDA do alvo (Preço de venda / SalePrice)")
-            img_hist = gr.Image(type="numpy", label="Histograma do alvo")
-            img_box  = gr.Image(type="numpy", label="Boxplot do alvo")
+            img_hist = gr.Image(type="numpy", label="Histograma do alvo",
+                                interactive=False, show_download_button=False)
+            img_box  = gr.Image(type="numpy", label="Boxplot do alvo",
+                                interactive=False, show_download_button=False)
 
             gr.Markdown("---")
             gr.Markdown("## Resultados por característica")
@@ -542,8 +555,10 @@ with gr.Blocks(title="ANOVA — Ames Housing (UnB/PPCA)", css=CUSTOM_CSS) as dem
             # Resultado 1
             gr.Markdown("### Resultado 1")
             out_txt1 = gr.Markdown()
-            out_box1 = gr.Image(type="numpy", label="Boxplot por níveis")
-            out_qq1  = gr.Image(type="numpy", label="QQ-plot dos resíduos")
+            out_box1 = gr.Image(type="numpy", label="Boxplot por níveis",
+                                interactive=False, show_download_button=False)
+            out_qq1  = gr.Image(type="numpy", label="QQ-plot dos resíduos",
+                                interactive=False, show_download_button=False)
             out_tab1 = gr.Dataframe(label="Teste global (ANOVA / Welch / Kruskal)", wrap=True)
             out_ph1  = gr.Dataframe(label="Pós-hoc (Tukey / Games-Howell)", wrap=True)
             resumo1  = gr.Textbox(label="Resumo para relatório")
@@ -551,8 +566,10 @@ with gr.Blocks(title="ANOVA — Ames Housing (UnB/PPCA)", css=CUSTOM_CSS) as dem
             # Resultado 2
             gr.Markdown("### Resultado 2")
             out_txt2 = gr.Markdown()
-            out_box2 = gr.Image(type="numpy")
-            out_qq2  = gr.Image(type="numpy")
+            out_box2 = gr.Image(type="numpy",
+                                interactive=False, show_download_button=False)
+            out_qq2  = gr.Image(type="numpy",
+                                interactive=False, show_download_button=False)
             out_tab2 = gr.Dataframe(wrap=True)
             out_ph2  = gr.Dataframe(wrap=True)
             resumo2  = gr.Textbox(label="Resumo para relatório")
@@ -560,8 +577,10 @@ with gr.Blocks(title="ANOVA — Ames Housing (UnB/PPCA)", css=CUSTOM_CSS) as dem
             # Resultado 3
             gr.Markdown("### Resultado 3")
             out_txt3 = gr.Markdown()
-            out_box3 = gr.Image(type="numpy")
-            out_qq3  = gr.Image(type="numpy")
+            out_box3 = gr.Image(type="numpy",
+                                interactive=False, show_download_button=False)
+            out_qq3  = gr.Image(type="numpy",
+                                interactive=False, show_download_button=False)
             out_tab3 = gr.Dataframe(wrap=True)
             out_ph3  = gr.Dataframe(wrap=True)
             resumo3  = gr.Textbox(label="Resumo para relatório")
