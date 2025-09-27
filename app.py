@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-# AEDI/PPCA UnB – Tarefa 3
+# AEDI/PPCA UnB
 # ANOVA x SalePrice no Ames Housing (com árvore de decisão + pós-hoc)
 # UI: logo MARCADOR (UnB) em cima, texto com seu nome, e logo PPCA embaixo.
 # Etiquetas (tags) para seleção rápida de características.
