@@ -314,11 +314,17 @@ def ui_run(arquivo, max_niveis, alpha, do_ks, tags, extra1, extra2):
         t3, b3, q3, tab3, ph3, r3,
     )
 
-with gr.Blocks(title="ANOVA — Ames Housing (UnB/PPCA)", css=CUSTOM_CSS) as demo:
-    # TOP: logo MARCADOR
-    top_logo = _file_or_none(ASSETS["top_logo"])
-    if top_logo:
-        gr.Image(value=top_logo, show_download_button=False, interactive=False, label="")
+    with gr.Blocks(title="ANOVA — Ames Housing (UnB/PPCA)", css=CUSTOM_CSS) as demo:
+    # TOP: MARCADOR (UnB) em cima + PPCA logo logo abaixo (na mesma coluna)
+        with gr.Column():
+            top_logo = _file_or_none(ASSETS["top_logo"])
+            if top_logo:
+                gr.Image(value=top_logo, show_download_button=False, interactive=False, label="", height=110)
+            ppca_logo = _file_or_none(ASSETS["bottom_logo"])
+            if ppca_logo:
+                gr.Image(value=ppca_logo, show_download_button=False, interactive=False, label="", height=40)
+
+    
 
     # Cabeçalho com texto
     gr.Markdown(HEADER_MD)
