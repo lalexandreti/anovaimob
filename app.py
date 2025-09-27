@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
-# AEDI/PPCA UnB
+# AEDI/PPCA UnB – Tarefa 3
 # ANOVA x SalePrice no Ames Housing (com árvore de decisão + pós-hoc)
-# UI: logo MARCADOR (UnB) em cima, texto com seu nome, e logo PPCA embaixo.
+# UI: logo MARCADOR (UnB) em cima, texto com seu nome e logo PPCA logo abaixo.
 # Etiquetas (tags) para seleção rápida de características.
 
 import os, io, math, traceback
@@ -21,7 +21,7 @@ import statsmodels.api as sm
 import statsmodels.formula.api as smf
 from statsmodels.stats.anova import anova_lm
 from statsmodels.stats.multicomp import pairwise_tukeyhsd
-from statsmodels.stats.oneway import anova_oneway   # <- chamada correta p/ Welch
+from statsmodels.stats.oneway import anova_oneway   # Welch ANOVA
 
 import scikit_posthocs as sp
 
@@ -30,7 +30,7 @@ AUTHOR_NAME = "Luiz Alexandre Rodrigues Silva"
 
 ASSETS = {
     "top_logo": "assets/MARCADOR.png",     # UnB marcador em cima
-    "bottom_logo": "assets/logo_ppca.png",  # PPCA logo abaixo
+    "bottom_logo": "assets/logo_ppca.png",  # PPCA logo logo abaixo
 }
 
 DEFAULT_DATA_CANDIDATES = [
@@ -41,10 +41,15 @@ DEFAULT_DATA_CANDIDATES = [
 ]
 
 TAG_CHOICES = [
+    # Localização
     "Neighborhood",
+    # Garagem
     "GarageType", "GarageFinish", "GarageCond", "GarageQual",
+    # Lareira
     "FireplaceQu",
+    # Condição/qualidade geral
     "Overall Cond", "Overall Qual",
+    # Outros úteis
     "House Style", "Bldg Type", "CentralAir", "Foundation", "Heating",
 ]
 
@@ -154,7 +159,7 @@ def anova_classica(model):
 
 def anova_welch(y: pd.Series, g: pd.Series):
     df_tmp = pd.DataFrame({"y": y, "g": g}).dropna()
-    # chamada robusta (posicional) evita erro de kwargs em ambientes diferentes
+    # chamada posicional (mais robusta entre versões)
     res = anova_oneway(df_tmp["y"].values, df_tmp["g"].values, use_var="unequal")
     df_between = res.df[0] if isinstance(res.df, tuple) else res.df
     return float(res.statistic), float(res.pvalue), int(df_between)
@@ -271,12 +276,14 @@ FOOTER_MD = """
 """
 
 CUSTOM_CSS = """
-/* dar estilo "pill" às etiquetas do CheckboxGroup */
+/* "Pills" nas etiquetas do CheckboxGroup */
 label.svelte-1ipelgc input[type="checkbox"] + span {
   border-radius: 999px !important;
   padding: 6px 12px !important;
   border: 1px solid var(--border-color-primary);
 }
+/* centralizar imagens (logos) */
+.svelte-1ipelgc img, .gr-image img { margin-left: auto; margin-right: auto; display: block; }
 """
 
 def ui_run(arquivo, max_niveis, alpha, do_ks, tags, extra1, extra2):
@@ -314,19 +321,18 @@ def ui_run(arquivo, max_niveis, alpha, do_ks, tags, extra1, extra2):
         t3, b3, q3, tab3, ph3, r3,
     )
 
-    with gr.Blocks(title="ANOVA — Ames Housing (UnB/PPCA)", css=CUSTOM_CSS) as demo:
-    # TOP: MARCADOR (UnB) em cima + PPCA logo logo abaixo (na mesma coluna)
-        with gr.Column():
-            top_logo = _file_or_none(ASSETS["top_logo"])
-            if top_logo:
-                gr.Image(value=top_logo, show_download_button=False, interactive=False, label="", height=110)
-            ppca_logo = _file_or_none(ASSETS["bottom_logo"])
-            if ppca_logo:
-                gr.Image(value=ppca_logo, show_download_button=False, interactive=False, label="", height=40)
+# ===================== UI / BLOCO PRINCIPAL =====================
+with gr.Blocks(title="ANOVA — Ames Housing (UnB/PPCA)", css=CUSTOM_CSS) as demo:
+    # TOP: MARCADOR (UnB) em cima + PPCA logo imediatamente abaixo (mesma coluna)
+    with gr.Column():
+        top_logo = _file_or_none(ASSETS["top_logo"])
+        if top_logo:
+            gr.Image(value=top_logo, show_download_button=False, interactive=False, label="", height=110)
+        ppca_logo = _file_or_none(ASSETS["bottom_logo"])
+        if ppca_logo:
+            gr.Image(value=ppca_logo, show_download_button=False, interactive=False, label="", height=40)
 
-    
-
-    # Cabeçalho com texto
+    # Texto de apresentação (com seu nome)
     gr.Markdown(HEADER_MD)
 
     with gr.Row():
@@ -378,6 +384,7 @@ def ui_run(arquivo, max_niveis, alpha, do_ks, tags, extra1, extra2):
             out_ph3  = gr.Dataframe(wrap=True)
             resumo3  = gr.Textbox(label="Resumo para relatório (copiar/colar)")
 
+    # Conexão do botão
     btn.click(
         fn=ui_run,
         inputs=[arquivo, max_niveis, alpha, do_ks, tags, extra1, extra2],
@@ -389,7 +396,9 @@ def ui_run(arquivo, max_niveis, alpha, do_ks, tags, extra1, extra2):
         ]
     )
 
+    # Rodapé textual (sem imagem do PPCA aqui, pois já está no topo)
     gr.Markdown(FOOTER_MD)
 
+# ===================== LAUNCH =====================
 if __name__ == "__main__":
     demo.launch(server_name="0.0.0.0", server_port=int(os.getenv("PORT", 7860)))
