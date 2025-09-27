@@ -389,11 +389,6 @@ def ui_run(arquivo, max_niveis, alpha, do_ks, tags, extra1, extra2):
         ]
     )
 
-    # BOTTOM: logo PPCA
-    bottom_logo = _file_or_none(ASSETS["bottom_logo"])
-    if bottom_logo:
-        gr.Image(value=bottom_logo, show_download_button=False, interactive=False, label="")
-
     gr.Markdown(FOOTER_MD)
 
 if __name__ == "__main__":
