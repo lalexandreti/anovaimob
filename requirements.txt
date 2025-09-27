@@ -6,3 +6,4 @@ statsmodels==0.14.2
 scikit-posthocs==0.9.0
 matplotlib==3.8.4
 
+
