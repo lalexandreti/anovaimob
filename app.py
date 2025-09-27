@@ -1,12 +1,9 @@
 # -*- coding: utf-8 -*-
-# AEDI/PPCA UnB – Tarefa 3
-# ANOVA x SalePrice / Preço de Venda (Ames Housing)
-# v5: compatível com base original (EN) e traduzida (PT-BR)
-# - Resolução automática do alvo (SalePrice / PrecoVenda / Preço de Venda, etc.)
-# - Etiquetas (tags) em PT/EN mapeadas para a coluna real, com tolerância a acentos/espaços
-# - Ár- de decisão (ANOVA ⇢ Welch ⇢ Kruskal) + pós-hoc (Tukey / Games-Howell com fallback pingouin)
+# PPCA/UnB — Tarefa 3 (Ames Housing)
+# ANOVA em SalePrice / Preço de venda — com escolha automática do teste e pós-hoc
+# Compatível com base original (EN) e traduzida (PT). Inclui menu rápido e extras como dropdowns.
 
-import os, io, math, traceback, re, unicodedata
+import os, io, math, re, unicodedata, traceback
 from typing import Optional, List, Tuple, Dict
 
 import numpy as np
@@ -14,28 +11,28 @@ import pandas as pd
 import gradio as gr
 
 import matplotlib
-matplotlib.use("Agg")
+matplotlib.use("Agg")  # obrigatório em ambientes headless (HF Spaces)
 import matplotlib.pyplot as plt
-
 from PIL import Image
+
 from scipy import stats
 import statsmodels.api as sm
 import statsmodels.formula.api as smf
 from statsmodels.stats.anova import anova_lm
 from statsmodels.stats.multicomp import pairwise_tukeyhsd
-from statsmodels.stats.oneway import anova_oneway   # Welch ANOVA
+from statsmodels.stats.oneway import anova_oneway  # Welch
 
-import scikit_posthocs as sp
+import scikit_posthocs as sp  # fallback para pingouin adiante
 
-# ---------- Config de autor e logos ----------
+# =============== CONFIG ===============
+
 AUTHOR_NAME = "Luiz Alexandre Rodrigues Silva"
 
 ASSETS = {
-    "top_logo": "assets/MARCADOR.png",      # UnB marcador em cima
-    "bottom_logo": "assets/logo_ppca.png",  # PPCA logo logo abaixo
+    "top_logo": "assets/MARCADOR.png",     # marcador UnB (topo)
+    "ppca_logo": "assets/logo_ppca.png",   # logo PPCA logo abaixo
 }
 
-# ---------- Arquivos possíveis ----------
 DEFAULT_DATA_CANDIDATES = [
     os.path.join("data", "ames.csv"),
     os.path.join("data", "AmesHousing.csv"),
@@ -45,7 +42,8 @@ DEFAULT_DATA_CANDIDATES = [
     "ames_traduzido.csv",
 ]
 
-# ---------- Utilidades ----------
+# ================== UTILS ==================
+
 def _file_or_none(p: str) -> Optional[str]:
     return p if os.path.exists(p) else None
 
@@ -54,6 +52,7 @@ def _msg_warn(s: str) -> str: return f"⚠️ {s}"
 def _msg_err(s: str) -> str:  return f"❌ {s}"
 
 def _fig_to_numpy(fig) -> np.ndarray:
+    """Converte fig matplotlib em ndarray para gr.Image(type='numpy')."""
     buf = io.BytesIO()
     fig.savefig(buf, format="png", bbox_inches="tight")
     plt.close(fig)
@@ -67,7 +66,7 @@ def _to_csv_bytes(df: Optional[pd.DataFrame]) -> Optional[bytes]:
     return None
 
 def _norm(s: str) -> str:
-    """Normaliza: minúsculas, remove acento e tudo que não for [a-z0-9]."""
+    """Normaliza texto: minúsculas, sem acento, alfanumérico apenas."""
     if s is None:
         return ""
     s = str(s)
@@ -77,11 +76,12 @@ def _norm(s: str) -> str:
     s = re.sub(r"[^a-z0-9]+", "", s)
     return s
 
-# ---------- Alvo (target) e aliases ----------
+# ================== TARGET ==================
+
 TARGET_ALIASES = [
     "SalePrice", "Sale Price", "Sale_Price",
-    "PrecoVenda", "PreçoVenda", "Preço_Venda", "Preco_Venda", "Preco de Venda", "Preço de Venda",
-    "ValorVenda", "Valor_Venda",
+    "PrecoVenda", "PreçoVenda", "Preço_Venda", "Preco_Venda",
+    "Preco de Venda", "Preço de Venda", "ValorVenda", "Valor_Venda",
 ]
 
 def detectar_target(df: pd.DataFrame) -> Optional[str]:
@@ -91,14 +91,13 @@ def detectar_target(df: pd.DataFrame) -> Optional[str]:
         key = _norm(alias)
         if key in nmap:
             return nmap[key]
-    # fallback comum: tentar "price" na base
     for c in cols:
-        if _norm("price") in _norm(c):
+        if "price" in _norm(c):
             return c
     return None
 
-# ---------- Etiquetas (exibição) e ALIASES por conceito ----------
-# Use display names em PT (o que aparece nas "etiquetas") e mapeie para aliases PT/EN.
+# ============== ETIQUETAS & ALIASES ==============
+
 FEATURE_ALIASES: Dict[str, List[str]] = {
     # Localização
     "Bairro": ["Neighborhood", "Bairro", "Bairros"],
@@ -115,98 +114,65 @@ FEATURE_ALIASES: Dict[str, List[str]] = {
     # Estilo/Tipo construção
     "Estilo da Casa": ["HouseStyle", "House Style", "EstiloCasa", "Estilo da Casa"],
     "Tipo de Construção": ["BldgType", "Bldg Type", "TipoConstrucao", "Tipo de Construção"],
-    # Sistemas
+    # Sistemas e outros
     "Ar Condicionado Central": ["CentralAir", "ArCondicionadoCentral", "Ar Condicionado Central"],
     "Fundação": ["Foundation", "Fundacao", "Fundação"],
     "Aquecimento": ["Heating", "Aquecimento"],
+    # Materiais / exterior
+    "Material Exterior (1)": ["Exterior1st", "MaterialExterior1", "RevestimentoExterno1", "Material Exterior 1"],
+    "Material Exterior (2)": ["Exterior2nd", "MaterialExterior2", "RevestimentoExterno2", "Material Exterior 2"],
+    "Material da Fachada": ["MasVnrType", "TipoRevestimentoAlvenaria", "Material de Alvenaria"],
+    # Telhado
+    "Tipo de Telhado": ["RoofStyle", "EstiloTelhado", "Tipo de Cobertura"],
+    "Material do Telhado": ["RoofMatl", "MaterialTelhado", "Material da Cobertura"],
+    # Porão / Cozinha
+    "Qualidade da Cozinha": ["KitchenQual", "QualidadeCozinha"],
+    "Qualidade do Porão": ["BsmtQual", "QualidadePorão", "QualidadePorao"],
+    "Condição do Porão": ["BsmtCond", "CondicaoPorao", "CondiçãoPorão"],
+    "Exposição do Porão": ["BsmtExposure", "ExposicaoPorao", "ExposiçãoPorão"],
+    # Lote / Zona
+    "Forma do Lote": ["LotShape", "FormaLote"],
+    "Configuração do Lote": ["LotConfig", "ConfiguracaoLote"],
+    "Zoneamento": ["MSZoning", "Zoneamento"],
+    # Via pública / beco
+    "Condição da Rua": ["Street", "Rua", "TipoRua"],
+    "Condição do Beco": ["Alley", "Beco"],
 }
 
-# Para compatibilidade com as etiquetas antigas em inglês (se quiser manter)
-LEGACY_TAG_CHOICES_EN = [
+LEGACY_TAGS_EN = [
     "Neighborhood", "GarageType", "GarageFinish", "GarageCond", "GarageQual",
     "FireplaceQu", "OverallCond", "OverallQual",
     "HouseStyle", "BldgType", "CentralAir", "Foundation", "Heating",
+    "Exterior1st", "Exterior2nd", "MasVnrType", "RoofStyle", "RoofMatl",
+    "KitchenQual", "BsmtQual", "BsmtCond", "BsmtExposure", "LotShape",
+    "LotConfig", "MSZoning", "Street", "Alley",
 ]
 
-# Monta a lista de etiquetas a exibir (apenas as que têm correspondência com o DF)
-def build_available_tags(df: pd.DataFrame, max_card: int) -> List[str]:
-    cols = list(df.columns)
-    normmap = {_norm(c): c for c in cols}
-
-    available = []
-    for display_name, aliases in FEATURE_ALIASES.items():
-        # encontra a primeira alias que existe no df
-        found = None
-        for al in aliases:
-            if _norm(al) in normmap:
-                col = normmap[_norm(al)]
-                # checar cardinalidade para ser usável
-                k = df[col].nunique(dropna=True)
-                if 2 <= k <= max_card:
-                    found = col
-                    break
-        if found:
-            available.append(display_name)
-    # fallback: se nada aparecer (base muito diferente), sugere algumas categóricas do DF
-    if not available:
-        cats = listar_categoricas(df, max_card=max_card)[:10]
-        # exibe nomes "puros" caso aliases não batam
-        return cats
-    return available
-
 def resolve_feature(display_or_column: str, df: pd.DataFrame) -> Optional[str]:
-    """
-    Recebe o rótulo da etiqueta (ex.: 'Bairro') OU um nome de coluna, 
-    e resolve para uma coluna existente no df, considerando aliases PT/EN.
-    """
     cols = list(df.columns)
     normmap = {_norm(c): c for c in cols}
 
-    # 1) se já for uma coluna real
+    # já é uma coluna real?
     if _norm(display_or_column) in normmap:
         return normmap[_norm(display_or_column)]
 
-    # 2) procurar nas etiquetas (FEATURE_ALIASES)
+    # procurar nas etiquetas PT
     if display_or_column in FEATURE_ALIASES:
         for al in FEATURE_ALIASES[display_or_column]:
             if _norm(al) in normmap:
                 return normmap[_norm(al)]
 
-    # 3) tentar conciliar legado EN (caso o usuário digite manualmente)
-    for al in LEGACY_TAG_CHOICES_EN:
+    # compatibilidade com nomes EN comuns
+    for al in LEGACY_TAGS_EN:
         if _norm(display_or_column) == _norm(al) and _norm(al) in normmap:
             return normmap[_norm(al)]
 
-    # 4) último recurso: similaridade ingênua por token normalizado
+    # heurística simples
     key = _norm(display_or_column)
     for c in cols:
-        if key in _norm(c) or _norm(c) in key:
+        if key and (key in _norm(c) or _norm(c) in key):
             return c
     return None
-
-# ---------- Carregamento ----------
-def carregar_dados(arquivo: Optional[gr.File]):
-    try:
-        if arquivo is not None and hasattr(arquivo, "name"):
-            df = pd.read_csv(arquivo.name)
-            return df, _msg_ok(f"CSV carregado do upload: {os.path.basename(arquivo.name)}")
-        for p in DEFAULT_DATA_CANDIDATES:
-            if os.path.exists(p):
-                df = pd.read_csv(p)
-                return df, _msg_ok(f"CSV carregado de: {p}")
-        return None, _msg_warn(
-            "Nenhum CSV encontrado. Envie um arquivo (lado esquerdo) ou coloque "
-            "data/ames.csv, data/AmesHousing.csv ou data/ames_traduzido.csv no repositório."
-        )
-    except Exception as e:
-        return None, _msg_err(f"Falha ao ler CSV: {e}")
-
-# ---------- Estatística ----------
-def _qqplot(residuos: np.ndarray, titulo: str) -> np.ndarray:
-    fig = plt.figure(figsize=(5,5))
-    sm.ProbPlot(residuos).qqplot(line="45")
-    plt.title(titulo)
-    return _fig_to_numpy(fig)
 
 def listar_categoricas(df: pd.DataFrame, max_card: int = 30) -> List[str]:
     out = []
@@ -217,26 +183,69 @@ def listar_categoricas(df: pd.DataFrame, max_card: int = 30) -> List[str]:
                 out.append(c)
     return sorted(out)
 
+def build_available_tags(df: pd.DataFrame, max_card: int) -> Tuple[List[str], List[str]]:
+    """Retorna (etiquetas PT que mapeiam no DF, lista de categóricas reais p/ extras)."""
+    cols = list(df.columns)
+    normmap = {_norm(c): c for c in cols}
+    display_tags = []
+    for display_name, aliases in FEATURE_ALIASES.items():
+        for al in aliases:
+            if _norm(al) in normmap:
+                col = normmap[_norm(al)]
+                k = df[col].nunique(dropna=True)
+                if 2 <= k <= max_card:
+                    display_tags.append(display_name)
+                    break
+    extra_choices = listar_categoricas(df, max_card=max_card)
+    if not display_tags:
+        display_tags = extra_choices[:10]
+    return display_tags, extra_choices
+
+# ============== DADOS & EDA ==============
+
+def carregar_dados(arquivo: Optional[gr.File]):
+    try:
+        if arquivo is not None and hasattr(arquivo, "name"):
+            df = pd.read_csv(arquivo.name)
+            return df, _msg_ok(f"CSV carregado do upload: {os.path.basename(arquivo.name)}")
+        for p in DEFAULT_DATA_CANDIDATES:
+            if os.path.exists(p):
+                df = pd.read_csv(p)
+                return df, _msg_ok(f"CSV carregado de: {p}")
+        return None, _msg_warn("Nenhum CSV encontrado. Envie um arquivo ou coloque data/ames*.csv no repositório.")
+    except Exception as e:
+        return None, _msg_err(f"Falha ao ler CSV: {e}")
+
 def eda_basica(df: pd.DataFrame, target_col: str):
     if target_col not in df.columns:
         return _msg_err(f"Coluna alvo '{target_col}' não encontrada."), None, None
     y = df[target_col].dropna()
-    # resumo
     texto = []
     texto.append(f"**Resumo estatístico de {target_col}**")
     texto.append(str(y.describe()))
-    # hist
+
     fig1 = plt.figure(figsize=(6,4))
     plt.hist(y, bins=40)
     plt.title(f"Histograma de {target_col}")
     plt.xlabel(target_col); plt.ylabel("Frequência")
     hist_np = _fig_to_numpy(fig1)
-    # box
+
     fig2 = plt.figure(figsize=(5,4))
     plt.boxplot(y, vert=True, showmeans=True)
     plt.title(f"Boxplot de {target_col}"); plt.ylabel(target_col)
     box_np = _fig_to_numpy(fig2)
+
     return "\n".join(texto), hist_np, box_np
+
+# ============== TESTES =================
+
+def _qqplot(residuos: np.ndarray, titulo: str) -> np.ndarray:
+    """QQ-plot corrigido: desenha no ax passado (evita figura em branco)."""
+    fig = plt.figure(figsize=(5,5))
+    ax = fig.add_subplot(111)
+    sm.ProbPlot(residuos).qqplot(line="45", ax=ax)
+    ax.set_title(titulo)
+    return _fig_to_numpy(fig)
 
 def teste_pressupostos(y: pd.Series, g: pd.Series, run_ks=False):
     df_tmp = pd.DataFrame({"y": y, "g": g}).dropna()
@@ -263,7 +272,7 @@ def teste_pressupostos(y: pd.Series, g: pd.Series, run_ks=False):
         "qq_np": _qqplot(residuos, "QQ-Plot dos Resíduos (OLS)"),
     }
 
-def anova_classica(model): 
+def anova_classica(model):
     return anova_lm(model, typ=2)
 
 def anova_welch(y: pd.Series, g: pd.Series):
@@ -284,9 +293,7 @@ def posthoc_tukey(y, g):
     return pd.DataFrame(tuk.summary().data[1:], columns=tuk.summary().data[0])
 
 def posthoc_games_howell(y, g):
-    """
-    Tenta usar scikit-posthocs; se não existir, faz fallback para pingouin.
-    """
+    """Usa scikit-posthocs; se indisponível, fallback para pingouin."""
     df_tmp = pd.DataFrame({"y": y, "g": g}).dropna()
     try:
         return sp.posthoc_gameshowell(df_tmp, val_col="y", group_col="g", p_adjust=None)
@@ -321,10 +328,10 @@ def montar_resumo(carac_exib: str, carac_col: str, explic_md: str, target_col: s
             f"os pressupostos foram avaliados ({sh}; {le}). "
             f"Adotou-se {metodo.replace('**','')}. Detalhes e comparações no apêndice.")
 
-# ---------- Pipeline de 1 característica ----------
+# ============== PIPELINE de 1 CARACTERÍSTICA ==============
+
 def analisar_caracteristica(df, carac_exib_ou_col, target_col, max_niveis, alpha=0.05, run_ks=False):
     try:
-        # resolver a coluna real
         carac_col = resolve_feature(carac_exib_ou_col, df)
         if carac_col is None or target_col not in df.columns:
             return _msg_err("Colunas inválidas (verifique etiqueta e alvo)."), None, None, None, None, None, None, ""
@@ -382,25 +389,27 @@ def analisar_caracteristica(df, carac_exib_ou_col, target_col, max_niveis, alpha
     except Exception as e:
         return _msg_err(f"Erro ao analisar '{carac_exib_ou_col}': {e}\n{traceback.format_exc()}"), None, None, None, None, None, None, ""
 
-# ---------- UI ----------
+# ============== UI TEXTOS ==============
+
 HEADER_MD = f"""
-# 🧪 ANOVA — Ames Housing (UnB/PPCA)
+# 🧪 ANOVA — Ames Housing / Ames traduzido (UnB/PPCA)
 
 Aplicação desenvolvida pelo Mestrando **{AUTHOR_NAME}**.
 
-Investiga, via **ANOVA**, se características (ex.: **Bairro**, **Tipo de Garagem**, **Qualidade da Lareira**, **Condição/Qualidade Geral**) influenciam o **preço médio de venda**.  
-A app verifica os **pressupostos** (normalidade/homocedasticidade). Se violados, usa **alternativas robustas** (Welch, Kruskal–Wallis) e **pós-hoc** adequado (Tukey / Games-Howell), com justificativa automática.
+Investiga, via **ANOVA**, se características (ex.: **Bairro**, **Tipo de Garagem**, **Qualidade da Lareira**, **Condição/Qualidade Geral**)
+influenciam o **preço médio de venda**. A aplicação verifica os **pressupostos** (normalidade/homocedasticidade).
+Se violados, usa **alternativas robustas** (Welch, Kruskal–Wallis) e **pós-hoc** adequado (Tukey / Games-Howell), com justificativa automática.
 
 **Como usar:**
 1) Carregue a base (EN ou PT).  
-2) Escolha até **3 características** nas **etiquetas** ou digite nos campos extras.  
-3) Ajuste o **Top-N** de níveis se a categoria tiver muitos níveis (ex.: Bairro).  
+2) Selecione até **3 características** pelas **etiquetas**; use o **menu rápido** e/ou os **extras**.  
+3) Ajuste **Top-N** (máx. de níveis) para categorias com muitos níveis (ex.: Bairro).  
 4) Clique **Rodar** para ver EDA, teste global e pós-hoc.
 """
 
 FOOTER_MD = """
-Compatível com bases Ames em inglês ou traduzidas (colunas com acentos/espaços).  
-Programa de Pós-Graduação (PPCA) — Universidade de Brasília (UnB).
+Compatível com bases Ames em inglês ou traduzidas (colunas com acentos/espaços).
+Programa de Pós-Graduação em Computação Aplicada (PPCA) — Universidade de Brasília (UnB).
 """
 
 CUSTOM_CSS = """
@@ -410,35 +419,48 @@ label.svelte-1ipelgc input[type="checkbox"] + span {
   padding: 6px 12px !important;
   border: 1px solid var(--border-color-primary);
 }
-.svelte-1ipelgc img, .gr-image img { margin-left: auto; margin-right: auto; display: block; }
+.svelte-1ipelgc img, .gr-image img {
+  margin-left: auto; margin-right: auto; display: block;
+}
 """
 
-def ui_run(arquivo, max_niveis, alpha, do_ks, chosen_tags, extra1, extra2):
+# ============== UI CALLBACK ==============
+
+def ui_run(arquivo, max_niveis, alpha, do_ks, chosen_tags, menu_rapido, extra1, extra2):
     df, msg = carregar_dados(arquivo)
     if df is None:
-        # não temos df, devolve placeholders
-        return (msg, None, None, "", None, None, None, None, "", None, None, None, None, "", None, None, None, None, "", [])
+        # devolve placeholders + listas vazias para choices
+        return (msg, None, None,
+                "", None, None, None, None, "",
+                "", None, None, None, None, "",
+                "", None, None, None, None, "",
+                [], [], [])
 
-    # detectar alvo (SalePrice / Preço de venda)
     target_col = detectar_target(df)
     if target_col is None:
         return (_msg_err("Não encontrei a coluna alvo (ex.: 'SalePrice' ou 'Preço de Venda')."), None, None,
-                "", None, None, None, None, "", None, None, None, None, "", None, None, None, None, "", [])
+                "", None, None, None, None, "",
+                "", None, None, None, None, "",
+                "", None, None, None, None, "",
+                [], [], [])
 
-    # EDA
     resumo, hist_np, box_np = eda_basica(df, target_col)
     status = msg + "\n\n" + resumo
 
-    # construir dinamicamente as etiquetas disponíveis para o DF
-    tag_choices_dynamic = build_available_tags(df, max_card=int(max_niveis))
+    # etiquetas disponíveis e sugestões para extras (dinâmicos com o DF)
+    display_tags, extra_choices = build_available_tags(df, max_card=int(max_niveis))
 
-    # montar lista final de features (até 3): etiquetas + extras
+    # montar lista de features (até 3): etiquetas + menu rápido + extras
     features_in = []
     for lab in (chosen_tags or []):
         features_in.append(lab)
+    if menu_rapido:
+        features_in.append(menu_rapido)
     for lab in [extra1, extra2]:
-        if lab: features_in.append(lab)
-    # resolve cada uma para a coluna real
+        if lab:
+            features_in.append(lab)
+
+    # resolve cada uma para a coluna real do DF
     features_cols = []
     for lab in features_in:
         col = resolve_feature(lab, df)
@@ -447,14 +469,11 @@ def ui_run(arquivo, max_niveis, alpha, do_ks, chosen_tags, extra1, extra2):
     features_cols = features_cols[:3]
 
     outs = []
-    # caso o usuário selecione etiquetas "de exibição" (PT), passe o rótulo de exibição para o texto
-    display_labels = list((chosen_tags or []))
-    for i, col in enumerate(features_cols):
-        # tenta recuperar o rótulo de exibição correspondente
-        label = next((d for d, aliases in FEATURE_ALIASES.items() if col in [resolve_feature(a, df) for a in aliases]), col)
+    for col in features_cols:
+        # tenta achar um rótulo "bonito" em PT; se não achar, usa o nome da coluna
+        label = next((d for d, aliases in FEATURE_ALIASES.items()
+                      if col in [resolve_feature(a, df) for a in aliases]), col)
         outs.append(analisar_caracteristica(df, label, target_col, int(max_niveis), float(alpha), bool(do_ks)))
-
-    # completa com vazios para sempre devolver 3 blocos
     while len(outs) < 3:
         outs.append(("", None, None, None, None, None, None, ""))
 
@@ -462,105 +481,131 @@ def ui_run(arquivo, max_niveis, alpha, do_ks, chosen_tags, extra1, extra2):
     (t2, b2, q2, tab2, ph2, csv2a, csv2b, r2), \
     (t3, b3, q3, tab3, ph3, csv3a, csv3b, r3) = outs[:3]
 
+    # devolve também as listas para atualizar os choices dinâmicos
     return (
         status, hist_np, box_np,
         t1, b1, q1, tab1, ph1, r1,
         t2, b2, q2, tab2, ph2, r2,
         t3, b3, q3, tab3, ph3, r3,
-        tag_choices_dynamic  # retorna para atualizar as opções de etiquetas
+        display_tags,     # choices do CheckboxGroup (etiquetas PT)
+        display_tags,     # choices do menu rápido (mesma lista de exibição)
+        extra_choices     # choices dos extras (nomes reais de colunas categóricas)
     )
 
-# ===================== UI / BLOCO PRINCIPAL =====================
-with gr.Blocks(title="ANOVA — Ames Housing (UnB/PPCA)", css=CUSTOM_CSS) as demo:
-    # TOP: MARCADOR em cima + PPCA logo logo abaixo
-    with gr.Column():
-        top_logo = _file_or_none(ASSETS["top_logo"])
-        if top_logo:
-            gr.Image(value=top_logo, show_download_button=False, interactive=False, label="", height=110)
-        ppca_logo = _file_or_none(ASSETS["bottom_logo"])
-        if ppca_logo:
-            gr.Image(value=ppca_logo, show_download_button=False, interactive=False, label="", height=40)
+# ============== UI BUILD ==============
 
-    # Texto de apresentação (com seu nome)
-    gr.Markdown(HEADER_MD.replace("Ames Housing", "Ames Housing / Ames traduzido"))
+with gr.Blocks(title="ANOVA — Ames Housing (UnB/PPCA)", css=CUSTOM_CSS) as demo:
+    # Logos (MARCADOR em cima, PPCA logo logo abaixo)
+    with gr.Column():
+        if _file_or_none(ASSETS["top_logo"]):
+            gr.Image(value=ASSETS["top_logo"], show_download_button=False, interactive=False, label="", height=110)
+        if _file_or_none(ASSETS["ppca_logo"]):
+            gr.Image(value=ASSETS["ppca_logo"], show_download_button=False, interactive=False, label="", height=40)
+
+    gr.Markdown(HEADER_MD)
 
     with gr.Row():
         with gr.Column(scale=1):
-            arquivo = gr.File(label="Envie o CSV (opcional se data/ames*.csv existir)")
+            arquivo = gr.File(label="Envie o CSV (opcional; se data/ames*.csv existir, carrega automático)")
             max_niveis = gr.Slider(2, 30, value=12, step=1, label="Máx. de níveis por característica (Top-N)")
             alpha = gr.Slider(0.001, 0.10, value=0.05, step=0.001, label="Nível de significância (α)")
             do_ks = gr.Checkbox(value=False, label="Rodar KS nos resíduos (diagnóstico extra)")
 
-            gr.Markdown("### Selecione as **etiquetas** (até 3) ou complete com campos extras:")
-            # choices serão atualizados após a 1ª execução
+            gr.Markdown("### Escolha por **etiquetas** (até 3) ou use o **menu rápido** / **extras**:")
             tags = gr.CheckboxGroup(choices=list(FEATURE_ALIASES.keys()), label="Etiquetas de características (PT)")
-            extra1 = gr.Textbox(label="Característica extra 1 (opcional) — digite o nome da coluna (PT/EN)")
-            extra2 = gr.Textbox(label="Característica extra 2 (opcional) — digite o nome da coluna (PT/EN)")
+
+            menu_rapido = gr.Dropdown(
+                choices=[], label="Características do imóvel (menu rápido)",
+                multiselect=False, allow_custom_value=False
+            )
+
+            extra1 = gr.Dropdown(
+                choices=[], label="Característica extra 1 (pode digitar outro nome)",
+                multiselect=False, allow_custom_value=True
+            )
+            extra2 = gr.Dropdown(
+                choices=[], label="Característica extra 2 (pode digitar outro nome)",
+                multiselect=False, allow_custom_value=True
+            )
+
             btn = gr.Button("Rodar", variant="primary")
 
         with gr.Column(scale=2):
             status_md = gr.Markdown()
-            gr.Markdown("### EDA do alvo (Preço de Venda / SalePrice)")
+            gr.Markdown("### EDA do alvo (Preço de venda / SalePrice)")
             img_hist = gr.Image(type="numpy", label="Histograma do alvo")
             img_box  = gr.Image(type="numpy", label="Boxplot do alvo")
 
             gr.Markdown("---")
             gr.Markdown("## Resultados por característica")
 
-            # Bloco 1
+            # Resultado 1
             gr.Markdown("### Resultado 1")
             out_txt1 = gr.Markdown()
             out_box1 = gr.Image(type="numpy", label="Boxplot por níveis")
             out_qq1  = gr.Image(type="numpy", label="QQ-plot dos resíduos")
-            out_tab1 = gr.Dataframe(label="Teste global (ANOVA/Welch/Kruskal)", wrap=True)
-            out_ph1  = gr.Dataframe(label="Pós-hoc (Tukey/Games-Howell)", wrap=True)
-            resumo1  = gr.Textbox(label="Resumo para relatório (copiar/colar)")
+            out_tab1 = gr.Dataframe(label="Teste global (ANOVA / Welch / Kruskal)", wrap=True)
+            out_ph1  = gr.Dataframe(label="Pós-hoc (Tukey / Games-Howell)", wrap=True)
+            resumo1  = gr.Textbox(label="Resumo para relatório")
 
-            # Bloco 2
+            # Resultado 2
             gr.Markdown("### Resultado 2")
             out_txt2 = gr.Markdown()
             out_box2 = gr.Image(type="numpy")
             out_qq2  = gr.Image(type="numpy")
             out_tab2 = gr.Dataframe(wrap=True)
             out_ph2  = gr.Dataframe(wrap=True)
-            resumo2  = gr.Textbox(label="Resumo para relatório (copiar/colar)")
+            resumo2  = gr.Textbox(label="Resumo para relatório")
 
-            # Bloco 3
+            # Resultado 3
             gr.Markdown("### Resultado 3")
             out_txt3 = gr.Markdown()
             out_box3 = gr.Image(type="numpy")
             out_qq3  = gr.Image(type="numpy")
             out_tab3 = gr.Dataframe(wrap=True)
             out_ph3  = gr.Dataframe(wrap=True)
-            resumo3  = gr.Textbox(label="Resumo para relatório (copiar/colar)")
+            resumo3  = gr.Textbox(label="Resumo para relatório")
 
-    # Conexão do botão
-    def _update_choices(*args):
-        # usa a saída final (lista dinâmica) para atualizar as choices do checkbox
-        return gr.CheckboxGroup.update(choices=args[-1])
-
-    btn.click(
+    # Clique do botão — devolve também as listas para atualizar choices dinamicamente
+    evt = btn.click(
         fn=ui_run,
-        inputs=[arquivo, max_niveis, alpha, do_ks, tags, extra1, extra2],
+        inputs=[arquivo, max_niveis, alpha, do_ks, tags, menu_rapido, extra1, extra2],
         outputs=[
             status_md, img_hist, img_box,
             out_txt1, out_box1, out_qq1, out_tab1, out_ph1, resumo1,
             out_txt2, out_box2, out_qq2, out_tab2, out_ph2, resumo2,
             out_txt3, out_box3, out_qq3, out_tab3, out_ph3, resumo3,
-            tags,  # último output é a lista de choices dinâmica
+            tags,          # novas choices para CheckboxGroup
+            menu_rapido,   # novas choices para menu rápido
+            extra1         # usaremos esta saída para abastecer ambos os extras
         ]
-    ).then(
-        fn=_update_choices,
+    )
+
+    # Atualiza os choices do CheckboxGroup e dos Dropdowns com as listas retornadas
+    def _update_choices_dynamic(*args):
+        # últimas 3 entradas são: choices_tags, choices_menu, choices_extras
+        choices_tags = args[-3]
+        choices_menu = args[-2]
+        choices_extras = args[-1]
+        return (
+            gr.CheckboxGroup.update(choices=choices_tags),
+            gr.Dropdown.update(choices=choices_menu),
+            gr.Dropdown.update(choices=choices_extras),
+            gr.Dropdown.update(choices=choices_extras),
+        )
+
+    evt.then(
+        fn=_update_choices_dynamic,
         inputs=[status_md, img_hist, img_box,
                 out_txt1, out_box1, out_qq1, out_tab1, out_ph1, resumo1,
                 out_txt2, out_box2, out_qq2, out_tab2, out_ph2, resumo2,
                 out_txt3, out_box3, out_qq3, out_tab3, out_ph3, resumo3,
-                tags],
-        outputs=[tags]
+                tags, menu_rapido, extra1],
+        outputs=[tags, menu_rapido, extra1, extra2]
     )
 
     gr.Markdown(FOOTER_MD)
 
-# ===================== LAUNCH =====================
+# ============== LAUNCH ==============
 if __name__ == "__main__":
     demo.launch(server_name="0.0.0.0", server_port=int(os.getenv("PORT", 7860)))
