@@ -30,7 +30,7 @@ AUTHOR_NAME = "Luiz Alexandre Rodrigues Silva"
 
 ASSETS = {
     "top_logo": "assets/MARCADOR.png",     # UnB marcador em cima
-    "top_logo": "assets/logo_ppca.png",  # PPCA logo abaixo
+    "bottom_logo": "assets/logo_ppca.png",  # PPCA logo abaixo
 }
 
 DEFAULT_DATA_CANDIDATES = [
