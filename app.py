@@ -1,7 +1,8 @@
 # -*- coding: utf-8 -*-
 # AEDI/PPCA UnB – Tarefa 3
 # ANOVA x SalePrice no Ames Housing (com árvore de decisão + pós-hoc)
-# UI: cabeçalho com logos, texto de abertura e "etiquetas" (tags) de escolha
+# UI: logo MARCADOR (UnB) em cima, texto com seu nome, e logo PPCA embaixo.
+# Etiquetas (tags) para seleção rápida de características.
 
 import os, io, math, traceback
 from typing import Optional, List, Tuple, Dict
@@ -14,62 +15,23 @@ import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 
+from PIL import Image
 from scipy import stats
 import statsmodels.api as sm
 import statsmodels.formula.api as smf
 from statsmodels.stats.anova import anova_lm
 from statsmodels.stats.multicomp import pairwise_tukeyhsd
+from statsmodels.stats.oneway import anova_oneway   # <- chamada correta p/ Welch
+
 import scikit_posthocs as sp
 
-# -------------------- Utils --------------------
+# ---------- Config de autor e caminhos ----------
+AUTHOR_NAME = "Luiz Alexandre Rodrigues Silva"
 
-ASSETS_CANDIDATES = {
-    "unb": [
-        "assets/unb_logo.png",
-        "assets/UNB.png",
-        "assets/unb.png",
-        "assets/logo_unb.png",
-        "assets/MARCADOR.png",           # você enviou este nome
-    ],
-    "ppca": [
-        "assets/ppca.png",
-        "assets/logo_ppca.png",          # você enviou este nome
-        "assets/ppca_banner.png",
-        "assets/ppca_unb.png",
-        "assets/d64b1d68-*.png",         # você enviou um banner (se renomear, ok)
-    ],
+ASSETS = {
+    "top_logo": "assets/MARCADOR.png",     # UnB marcador em cima
+    "bottom_logo": "assets/logo_ppca.png",  # PPCA embaixo
 }
-
-def _first_existing(paths: List[str]) -> Optional[str]:
-    for p in paths:
-        # curinga simples: aceita prefixo com *
-        if "*" in p:
-            base = p.split("*")[0]
-            for f in os.listdir(os.path.dirname(base) or "."):
-                if f.startswith(os.path.basename(base)):
-                    cand = os.path.join(os.path.dirname(base), f)
-                    if os.path.exists(cand):
-                        return cand
-        if os.path.exists(p):
-            return p
-    return None
-
-def _msg_ok(s: str) -> str:   return f"✔️ {s}"
-def _msg_warn(s: str) -> str: return f"⚠️ {s}"
-def _msg_err(s: str) -> str:  return f"❌ {s}"
-
-def _fig_to_png(fig) -> bytes:
-    buf = io.BytesIO()
-    fig.savefig(buf, format="png", bbox_inches="tight")
-    plt.close(fig); buf.seek(0)
-    return buf.getvalue()
-
-def _to_csv_bytes(df: Optional[pd.DataFrame]) -> Optional[bytes]:
-    if isinstance(df, pd.DataFrame) and not df.empty:
-        return df.to_csv(index=True).encode("utf-8")
-    return None
-
-# -------------------- Dados --------------------
 
 DEFAULT_DATA_CANDIDATES = [
     os.path.join("data", "ames.csv"),
@@ -78,6 +40,37 @@ DEFAULT_DATA_CANDIDATES = [
     "AmesHousing.csv",
 ]
 
+TAG_CHOICES = [
+    "Neighborhood",
+    "GarageType", "GarageFinish", "GarageCond", "GarageQual",
+    "FireplaceQu",
+    "Overall Cond", "Overall Qual",
+    "House Style", "Bldg Type", "CentralAir", "Foundation", "Heating",
+]
+
+# ---------- Utils ----------
+def _file_or_none(p: str) -> Optional[str]:
+    return p if os.path.exists(p) else None
+
+def _msg_ok(s: str) -> str:   return f"✔️ {s}"
+def _msg_warn(s: str) -> str: return f"⚠️ {s}"
+def _msg_err(s: str) -> str:  return f"❌ {s}"
+
+def _fig_to_numpy(fig) -> np.ndarray:
+    """Converte figura matplotlib em ndarray (compatível com gr.Image(type='numpy'))."""
+    buf = io.BytesIO()
+    fig.savefig(buf, format="png", bbox_inches="tight")
+    plt.close(fig)
+    buf.seek(0)
+    im = Image.open(buf).convert("RGBA")
+    return np.array(im)
+
+def _to_csv_bytes(df: Optional[pd.DataFrame]) -> Optional[bytes]:
+    if isinstance(df, pd.DataFrame) and not df.empty:
+        return df.to_csv(index=True).encode("utf-8")
+    return None
+
+# ---------- Dados ----------
 def carregar_dados(arquivo: Optional[gr.File]):
     try:
         if arquivo is not None and hasattr(arquivo, "name"):
@@ -88,19 +81,18 @@ def carregar_dados(arquivo: Optional[gr.File]):
                 df = pd.read_csv(p)
                 return df, _msg_ok(f"CSV carregado de: {p}")
         return None, _msg_warn(
-            "Nenhum CSV encontrado. Envie um arquivo (botão à esquerda) ou coloque "
+            "Nenhum CSV encontrado. Envie um arquivo (lado esquerdo) ou coloque "
             "data/ames.csv (ou AmesHousing.csv) no repositório."
         )
     except Exception as e:
         return None, _msg_err(f"Falha ao ler CSV: {e}")
 
-# -------------------- Estatística --------------------
-
-def _qqplot(residuos: np.ndarray, titulo: str) -> bytes:
+# ---------- Estatística ----------
+def _qqplot(residuos: np.ndarray, titulo: str) -> np.ndarray:
     fig = plt.figure(figsize=(5,5))
     sm.ProbPlot(residuos).qqplot(line="45")
     plt.title(titulo)
-    return _fig_to_png(fig)
+    return _fig_to_numpy(fig)
 
 def listar_categoricas(df: pd.DataFrame, max_card: int = 30) -> List[str]:
     out = []
@@ -121,29 +113,32 @@ def eda_basica(df: pd.DataFrame, target: str = "SalePrice"):
     texto.append(str(y.describe()))
     # hist
     fig1 = plt.figure(figsize=(6,4))
-    plt.hist(y, bins=40); plt.title("Histograma de SalePrice")
+    plt.hist(y, bins=40)
+    plt.title("Histograma de SalePrice")
     plt.xlabel("SalePrice"); plt.ylabel("Frequência")
-    hist_png = _fig_to_png(fig1)
+    hist_np = _fig_to_numpy(fig1)
     # box
     fig2 = plt.figure(figsize=(5,4))
     plt.boxplot(y, vert=True, showmeans=True)
     plt.title("Boxplot de SalePrice"); plt.ylabel("SalePrice")
-    box_png = _fig_to_png(fig2)
-    return "\n".join(texto), hist_png, box_png
+    box_np = _fig_to_numpy(fig2)
+    return "\n".join(texto), hist_np, box_np
 
 def teste_pressupostos(y: pd.Series, g: pd.Series, run_ks=False):
     df_tmp = pd.DataFrame({"y": y, "g": g}).dropna()
     model = smf.ols("y ~ C(g)", data=df_tmp).fit()
     residuos = model.resid
     sh_stat, sh_p = stats.shapiro(residuos)
-    # Levene
+
     groups = [df_tmp.loc[df_tmp["g"] == lvl, "y"].values for lvl in df_tmp["g"].unique()]
     lev_stat, lev_p = stats.levene(*groups, center="median")
+
     ks_stat, ks_p = (np.nan, np.nan)
     if run_ks:
         std = residuos.std(ddof=1) or 1.0
         z = (residuos - residuos.mean()) / std
         ks_stat, ks_p = stats.kstest(z, "norm")
+
     return {
         "model": model,
         "residuos": residuos,
@@ -151,16 +146,18 @@ def teste_pressupostos(y: pd.Series, g: pd.Series, run_ks=False):
         "levene": (float(lev_stat), float(lev_p)),
         "ks": (float(ks_stat) if not math.isnan(ks_stat) else np.nan,
                float(ks_p) if not math.isnan(ks_p) else np.nan),
-        "qq_png": _qqplot(residuos, "QQ-Plot dos Resíduos (OLS)"),
+        "qq_np": _qqplot(residuos, "QQ-Plot dos Resíduos (OLS)"),
     }
 
-def anova_classica(model): return anova_lm(model, typ=2)
+def anova_classica(model): 
+    return anova_lm(model, typ=2)
 
 def anova_welch(y: pd.Series, g: pd.Series):
     df_tmp = pd.DataFrame({"y": y, "g": g}).dropna()
-    res = sm.stats.anova_oneway(endog=df_tmp["y"], groups=df_tmp["g"], use_var="unequal")
-    # res.df é tupla (df_between, df_denom)
-    return float(res.statistic), float(res.pvalue), int(res.df[0])
+    # chamada robusta (posicional) evita erro de kwargs em ambientes diferentes
+    res = anova_oneway(df_tmp["y"].values, df_tmp["g"].values, use_var="unequal")
+    df_between = res.df[0] if isinstance(res.df, tuple) else res.df
+    return float(res.statistic), float(res.pvalue), int(df_between)
 
 def kruskal_test(y, g):
     df_tmp = pd.DataFrame({"y": y, "g": g}).dropna()
@@ -177,7 +174,7 @@ def posthoc_games_howell(y, g):
     df_tmp = pd.DataFrame({"y": y, "g": g}).dropna()
     return sp.posthoc_gameshowell(df_tmp, val_col="y", group_col="g", p_adjust=None)
 
-def grafico_box(y, g, titulo):
+def grafico_box(y, g, titulo) -> np.ndarray:
     df_tmp = pd.DataFrame({"y": y, "g": g}).dropna()
     ordem = df_tmp.groupby("g")["y"].median().sort_values().index.tolist()
     data_plot = [df_tmp.loc[df_tmp["g"] == lvl, "y"].values for lvl in ordem]
@@ -185,7 +182,7 @@ def grafico_box(y, g, titulo):
     plt.boxplot(data_plot, showmeans=True)
     plt.xticks(range(1, len(ordem) + 1), ordem, rotation=45, ha="right")
     plt.title(titulo); plt.ylabel("SalePrice")
-    return _fig_to_png(fig)
+    return _fig_to_numpy(fig)
 
 def montar_resumo(carac: str, explic_md: str) -> str:
     linhas = [l.strip() for l in explic_md.splitlines() if l.strip()]
@@ -195,8 +192,7 @@ def montar_resumo(carac: str, explic_md: str) -> str:
     return (f"Para '{carac}', os pressupostos foram avaliados ({sh}; {le}). "
             f"Adotou-se {metodo.replace('**','')}. Resultados e comparações estão nas tabelas anexas.")
 
-# -------------------- Pipeline de 1 característica --------------------
-
+# ---------- Pipeline de 1 característica ----------
 def analisar_caracteristica(df, carac, target, max_niveis, alpha=0.05, run_ks=False):
     try:
         if target not in df.columns or carac not in df.columns:
@@ -225,8 +221,8 @@ def analisar_caracteristica(df, carac, target, max_niveis, alpha=0.05, run_ks=Fa
         if run_ks and not math.isnan(ks_p):
             explic.append(f"KS(resíduos): estat={ks_stat:.3f}, p={ks_p:.4g} (diagnóstico complementar)")
 
-        box_png = grafico_box(y, g, f"SalePrice por níveis de {carac}")
-        qq_png = tst["qq_png"]
+        box_np = grafico_box(y, g, f"SalePrice por níveis de {carac}")
+        qq_np  = tst["qq_np"]
 
         tab_princ, tab_post, metodo, posthoc = None, None, "", "—"
         if normal_ok and homoc_ok:
@@ -250,17 +246,18 @@ def analisar_caracteristica(df, carac, target, max_niveis, alpha=0.05, run_ks=Fa
         csv_post  = _to_csv_bytes(tab_post)
         resumo = montar_resumo(carac, "\n".join(explic))
 
-        return "\n".join(explic), box_png, qq_png, tab_princ, tab_post, csv_princ, csv_post, resumo
+        return "\n".join(explic), box_np, qq_np, tab_princ, tab_post, csv_princ, csv_post, resumo
     except Exception as e:
         return _msg_err(f"Erro ao analisar '{carac}': {e}\n{traceback.format_exc()}"), None, None, None, None, None, None, ""
 
-# -------------------- UI --------------------
-
-HEADER_MD = """
+# ---------- UI ----------
+HEADER_MD = f"""
 # 🧪 ANOVA — Ames Housing (UnB/PPCA)
 
-Aplicação para investigar, via **ANOVA**, se características como **garagem**, **lareira**, **bairro** ou **condição da casa** influenciam o **preço médio de venda (SalePrice)**.  
-A app verifica os **pressupostos da ANOVA** (normalidade, homocedasticidade, independência). Caso não sejam satisfeitos, usa **alternativas robustas** (Welch, Kruskal–Wallis) e **pós-hoc** apropriado (Tukey / Games-Howell), com justificativa automática.
+Aplicação desenvolvida pelo Mestrando **{AUTHOR_NAME}**.
+
+Investiga, via **ANOVA**, se características como **garagem**, **lareira**, **bairro** ou **condição da casa** influenciam o **preço médio de venda (SalePrice)**.  
+A app verifica os **pressupostos da ANOVA** (normalidade, homocedasticidade, independência). Se violados, usa **alternativas robustas** (Welch, Kruskal–Wallis) e **pós-hoc** apropriado (Tukey / Games-Howell), com justificativa automática.
 
 **Entregáveis**:
 - Análise exploratória 📊  
@@ -270,25 +267,11 @@ A app verifica os **pressupostos da ANOVA** (normalidade, homocedasticidade, ind
 
 FOOTER_MD = """
 **Dataset**: Ames Housing (CSV local ou upload).  
-**Autor**: Mestrando Luiz Alexandre Rodrigues Silva — PPCA/UnB.
+**Programa**: PPCA — Universidade de Brasília (UnB).
 """
 
-# Etiquetas (tags) padrão – você pode ajustar essa lista
-TAG_CHOICES = [
-    # Bairro / localização
-    "Neighborhood",
-    # Garagem
-    "GarageType", "GarageFinish", "GarageCond", "GarageQual",
-    # Lareira
-    "FireplaceQu",
-    # Condição/qualidade geral
-    "Overall Cond", "Overall Qual",
-    # Outros que costumam ser úteis
-    "House Style", "Bldg Type", "CentralAir", "Foundation", "Heating",
-]
-
 CUSTOM_CSS = """
-/* deixar os itens do CheckboxGroup com cara de "etiqueta" (pill) */
+/* dar estilo "pill" às etiquetas do CheckboxGroup */
 label.svelte-1ipelgc input[type="checkbox"] + span {
   border-radius: 999px !important;
   padding: 6px 12px !important;
@@ -301,10 +284,9 @@ def ui_run(arquivo, max_niveis, alpha, do_ks, tags, extra1, extra2):
     if df is None:
         return (msg, None, None, "", None, None, None, None, "", None, None, None, None, "", None, None, None, None, "")
 
-    resumo, hist_png, box_png = eda_basica(df, "SalePrice")
+    resumo, hist_np, box_np = eda_basica(df, "SalePrice")
     status = msg + "\n\n" + resumo
 
-    # monta lista de características: até 3 (etiquetas + extras)
     features = []
     for t in (tags or []):
         if t in df.columns and t not in features:
@@ -314,7 +296,6 @@ def ui_run(arquivo, max_niveis, alpha, do_ks, tags, extra1, extra2):
             features.append(t)
     features = features[:3]
 
-    # executa para até 3
     outs = []
     for feat in features + [None, None, None]:
         if feat:
@@ -327,25 +308,24 @@ def ui_run(arquivo, max_niveis, alpha, do_ks, tags, extra1, extra2):
     (t3, b3, q3, tab3, ph3, csv3a, csv3b, r3) = outs[:3]
 
     return (
-        status, hist_png, box_png,
+        status, hist_np, box_np,
         t1, b1, q1, tab1, ph1, r1,
         t2, b2, q2, tab2, ph2, r2,
         t3, b3, q3, tab3, ph3, r3,
     )
 
 with gr.Blocks(title="ANOVA — Ames Housing (UnB/PPCA)", css=CUSTOM_CSS) as demo:
-    # Cabeçalho com logos lado a lado
-    with gr.Row():
-        unb_logo_path = _first_existing(ASSETS_CANDIDATES["unb"])
-        ppca_logo_path = _first_existing(ASSETS_CANDIDATES["ppca"])
-        gr.Image(value=unb_logo_path, label="Imagem", show_download_button=False, interactive=False)
-        gr.Image(value=ppca_logo_path, label="Imagem", show_download_button=False, interactive=False)
+    # TOP: logo MARCADOR
+    top_logo = _file_or_none(ASSETS["top_logo"])
+    if top_logo:
+        gr.Image(value=top_logo, show_download_button=False, interactive=False, label="")
 
+    # Cabeçalho com texto
     gr.Markdown(HEADER_MD)
 
     with gr.Row():
         with gr.Column(scale=1):
-            arquivo = gr.File(label="Envie o CSV do Ames (opcional se data/ames.csv existir)")
+            arquivo = gr.File(label="Envie o CSV do Ames (opcional se data/ames.csv / AmesHousing.csv existir)")
             max_niveis = gr.Slider(2, 30, value=12, step=1, label="Máx. de níveis por característica (Top-N)")
             alpha = gr.Slider(0.001, 0.10, value=0.05, step=0.001, label="Nível de significância (α)")
             do_ks = gr.Checkbox(value=False, label="Rodar KS nos resíduos (diagnóstico extra)")
@@ -357,7 +337,7 @@ with gr.Blocks(title="ANOVA — Ames Housing (UnB/PPCA)", css=CUSTOM_CSS) as dem
             btn = gr.Button("Rodar", variant="primary")
 
         with gr.Column(scale=2):
-            status_md = gr.Markdown()              # resumo + status
+            status_md = gr.Markdown()
             gr.Markdown("### EDA do alvo (SalePrice)")
             img_hist = gr.Image(type="numpy", label="Histograma de SalePrice")
             img_box  = gr.Image(type="numpy", label="Boxplot de SalePrice")
@@ -402,6 +382,11 @@ with gr.Blocks(title="ANOVA — Ames Housing (UnB/PPCA)", css=CUSTOM_CSS) as dem
             out_txt3, out_box3, out_qq3, out_tab3, out_ph3, resumo3,
         ]
     )
+
+    # BOTTOM: logo PPCA
+    bottom_logo = _file_or_none(ASSETS["bottom_logo"])
+    if bottom_logo:
+        gr.Image(value=bottom_logo, show_download_button=False, interactive=False, label="")
 
     gr.Markdown(FOOTER_MD)
 
