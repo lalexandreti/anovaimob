@@ -47,10 +47,10 @@ TAG_CHOICES = [
     "GarageType", "GarageFinish", "GarageCond", "GarageQual",
     # Lareira
     "FireplaceQu",
-    # Condição/qualidade geral
-    "Overall Cond", "Overall Qual",
-    # Outros úteis
-    "House Style", "Bldg Type", "CentralAir", "Foundation", "Heating",
+    # Condição/qualidade geral (sem espaços)
+    "OverallCond", "OverallQual",
+    # Outros (sem espaços)
+    "HouseStyle", "BldgType", "CentralAir", "Foundation", "Heating",
 ]
 
 # ---------- Utils ----------
@@ -176,8 +176,33 @@ def posthoc_tukey(y, g):
     return pd.DataFrame(tuk.summary().data[1:], columns=tuk.summary().data[0])
 
 def posthoc_games_howell(y, g):
+    """
+    Tenta usar scikit-posthocs; se a função não existir na versão instalada,
+    faz fallback para pingouin.pairwise_gameshowell (formato long).
+    """
     df_tmp = pd.DataFrame({"y": y, "g": g}).dropna()
-    return sp.posthoc_gameshowell(df_tmp, val_col="y", group_col="g", p_adjust=None)
+    # 1) tentativa com scikit-posthocs (formato matriz)
+    try:
+        return sp.posthoc_gameshowell(df_tmp, val_col="y", group_col="g", p_adjust=None)
+    except AttributeError:
+        # 2) fallback com pingouin (formato long, mais fácil de ler)
+        import pingouin as pg
+        res = pg.pairwise_gameshowell(dv="y", between="g", data=df_tmp)
+        # renomear colunas para ficar claro na UI
+        res = res.rename(columns={
+            "A": "Grupo A",
+            "B": "Grupo B",
+            "mean(A)": "Média A",
+            "mean(B)": "Média B",
+            "diff": "Diferença",
+            "se": "Erro-padrão",
+            "T": "Estatística T",
+            "df": "gl",
+            "pval": "p-valor",
+            "hedges": "Hedges g"
+        })
+        return res
+
 
 def grafico_box(y, g, titulo) -> np.ndarray:
     df_tmp = pd.DataFrame({"y": y, "g": g}).dropna()
