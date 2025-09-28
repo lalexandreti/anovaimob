@@ -100,6 +100,19 @@ def _norm(s: str) -> str:
     s = re.sub(r"[^a-z0-9]+", "", s)
     return s
 
+def _fmt_num_pt(v: float, casas: int = 2) -> str:
+    """Formata número no padrão pt-BR: milhar com ponto e decimal com vírgula."""
+    try:
+        if v is None or (isinstance(v, float) and (math.isnan(v) or math.isinf(v))):
+            return "-"
+        s = f"{float(v):,.{casas}f}"
+        # troca: 1,234,567.89  ->  1.234.567,89
+        return s.replace(",", "§").replace(".", ",").replace("§", ".")
+    except Exception:
+        return str(v)
+
+
+
 # ================== TARGET ==================
 
 TARGET_ALIASES = [
@@ -272,23 +285,51 @@ def carregar_dados(arquivo: Optional[gr.File]):
 def eda_basica(df: pd.DataFrame, target_col: str):
     if target_col not in df.columns:
         return _msg_err(f"Coluna alvo '{target_col}' não encontrada."), None, None
-    y = df[target_col].dropna()
-    texto = []
-    texto.append(f"**Resumo estatístico de {target_col}**")
-    texto.append(str(y.describe()))
 
-    fig1 = plt.figure(figsize=(6,4))
-    plt.hist(y, bins=40)
+    y = pd.to_numeric(df[target_col], errors="coerce")
+    y_valid = y.dropna()
+
+    # estatísticos
+    desc = y_valid.describe(percentiles=[0.25, 0.5, 0.75])
+    faltantes = int(y.isna().sum())
+    skew = float(y_valid.skew()) if len(y_valid) > 2 else float("nan")
+    kurt = float(y_valid.kurtosis()) if len(y_valid) > 3 else float("nan")
+
+    # tabela markdown
+    linhas = [
+        f"### Resumo estatístico de **{target_col}**",
+        "",
+        "| Medida | Valor |",
+        "|---:|---:|",
+        f"| Contagem | {int(desc['count']):,}".replace(",", "."),
+        f"| Média | { _fmt_num_pt(desc['mean'], 2) } |",
+        f"| Desvio-padrão | { _fmt_num_pt(desc['std'], 2) } |",
+        f"| Mínimo | { _fmt_num_pt(desc['min'], 2) } |",
+        f"| 1º quartil (Q1) | { _fmt_num_pt(desc['25%'], 2) } |",
+        f"| Mediana (Q2) | { _fmt_num_pt(desc['50%'], 2) } |",
+        f"| 3º quartil (Q3) | { _fmt_num_pt(desc['75%'], 2) } |",
+        f"| Máximo | { _fmt_num_pt(desc['max'], 2) } |",
+        f"| Faltantes | {faltantes:,}".replace(",", "."),
+        f"| Assimetria (skew) | { _fmt_num_pt(skew, 3) } |",
+        f"| Curtose | { _fmt_num_pt(kurt, 3) } |",
+        "",
+    ]
+    texto_md = "\n".join(linhas)
+
+    # figuras
+    fig1 = plt.figure(figsize=(6, 4))
+    plt.hist(y_valid, bins=40)
     plt.title(f"Histograma de {target_col}")
     plt.xlabel(target_col); plt.ylabel("Frequência")
     hist_np = _fig_to_numpy(fig1)
 
-    fig2 = plt.figure(figsize=(5,4))
-    plt.boxplot(y, vert=True, showmeans=True)
+    fig2 = plt.figure(figsize=(5, 4))
+    plt.boxplot(y_valid, vert=True, showmeans=True)
     plt.title(f"Boxplot de {target_col}"); plt.ylabel(target_col)
     box_np = _fig_to_numpy(fig2)
 
-    return "\n".join(texto), hist_np, box_np
+    return texto_md, hist_np, box_np
+
 
 # ============== TESTES =================
 
@@ -474,7 +515,7 @@ label.svelte-1ipelgc input[type="checkbox"] + span {
 .svelte-1ipelgc img, .gr-image img {
   margin-left: auto; margin-right: auto; display: block;
 }
-/* Ajusta os textareas dos resumos */
+# Ajusta os textareas dos resumos #
 #resumo1 textarea,
 #resumo2 textarea,
 #resumo3 textarea {
@@ -484,6 +525,16 @@ label.svelte-1ipelgc input[type="checkbox"] + span {
   font-size: 0.95rem;
   line-height: 1.35;
   resize: vertical !important;
+
+# Tabelas do resumo: bordas suaves e espaçamento melhor no tema escuro #
+.markdown-body table {
+  border-collapse: collapse;
+}
+.markdown-body table td, 
+.markdown-body table th {
+  border: 1px solid var(--border-color-primary);
+  padding: 6px 10px;
+  
 }
 """
 
