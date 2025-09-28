@@ -45,16 +45,16 @@ DEFAULT_DATA_CANDIDATES = [
 # ============== NOVO: PRESETS E LISTA CURADA ==============
 
 PRESETS = {
-    "A – Neighborhood / HouseStyle / RoofStyle": ["Neighborhood", "HouseStyle", "RoofStyle"],
-    "B – Heating / Electrical / CentralAir": ["Heating", "Electrical", "CentralAir"],
-    "C – YearBuilt(Q1..Q4) / YearRemodAdd(Q1..Q4) / OverallCond": ["YearBuilt_Q", "YearRemodAdd_Q", "OverallCond"],
+    "A – bairro / estilo_casa / estilo_telhado": ["bairro", "estilo_casa", "estilo_telhado"],
+    "B – aquecimento / sistema_eletrico / ar_condicionado_central": ["aquecimento", "sistema_eletrico", "ar_condicionado_central"],
+    "C – ano_construcao / ano_reforma_ou_adicao / condicao_geral_1a10": ["ano_construcao", "ano_reforma_ou_adicao", "condicao_geral_1a10"],
 }
 
 # usados no painel (retira “características extras”)
 CURATED_FEATURES_EN = [
     "Neighborhood", "HouseStyle", "RoofStyle",
     "Heating", "Electrical", "CentralAir",
-    "YearBuilt_Q", "YearRemodAdd_Q", "OverallCond",
+    "YearBuilt", "Year Remod/Add", "OverallCond",
 ]
 
 # ================== UTILS ==================
