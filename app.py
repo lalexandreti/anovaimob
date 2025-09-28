@@ -2,7 +2,8 @@
 # PPCA/UnB — Ames Housing
 # ANOVA em SalePrice / Preço de venda — com escolha automática do teste e pós-hoc
 # Seleção de 3 características exatas ou 3 presets (A/B/C) e dropdown de etiquetas.
-# Inclui botão "Limpar" (reset) e criação de YearBuilt_Q / YearRemodAdd_Q a partir de colunas EN/PT.
+# Inclui botão "Limpar" (reset), accordions nos resultados, tabela-resumo do Resultado 1
+# e criação de YearBuilt_Q / YearRemodAdd_Q a partir de colunas EN/PT.
 
 import os, io, math, re, unicodedata, traceback
 from typing import Optional, List, Tuple, Dict
@@ -164,9 +165,8 @@ FEATURE_ALIASES: Dict[str, List[str]] = {
     # Quartis (criadas no carregamento)
     "Ano de Construção (Q1..Q4)": ["YearBuilt_Q"],
     "Ano de Reforma (Q1..Q4)": ["YearRemodAdd_Q"],
-}
+]
 
-# Corrigido: vírgula após "YearRemodAdd_Q"
 LEGACY_TAGS_EN = [
     "Neighborhood", "GarageType", "GarageFinish", "GarageCond", "GarageQual",
     "FireplaceQu", "OverallCond", "OverallQual", "Electrical",
@@ -206,13 +206,14 @@ def listar_categoricas(df: pd.DataFrame, max_card: int = 30) -> List[str]:
 
 # ============== QUARTIS (EN ↔ PT) ==============
 
-# Aliases das colunas base para gerar os quartis (normalizados com _norm)
 YEARBUILT_ALIASES = [
-    "YearBuilt", "AnoConstrucao", "AnoConstrução", "Ano de Construção", "Ano_Construcao", "Ano_Construção"
+    "YearBuilt", "AnoConstrucao", "AnoConstrução", "Ano de Construção",
+    "Ano_Construcao", "Ano_Construção"
 ]
 YEARREMOD_ALIASES = [
     "YearRemodAdd", "AnoReforma", "Ano de Reforma", "AnoReformaOuAdicao",
-    "Ano Reforma ou Adição", "Ano_Reforma", "Ano_Reforma_ou_Adicao", "Ano de Reforma ou Adição"
+    "Ano Reforma ou Adição", "Ano_Reforma", "Ano_Reforma_ou_Adicao",
+    "Ano de Reforma ou Adição"
 ]
 
 def _find_col(df: pd.DataFrame, candidates: List[str]) -> Optional[str]:
@@ -227,11 +228,7 @@ def _ensure_quartile_cols(df: pd.DataFrame) -> pd.DataFrame:
 
     # YearBuilt_Q
     if "YearBuilt_Q" not in df.columns:
-        src_yb = None
-        if "YearBuilt" in df.columns:
-            src_yb = "YearBuilt"
-        else:
-            src_yb = _find_col(df, YEARBUILT_ALIASES)
+        src_yb = "YearBuilt" if "YearBuilt" in df.columns else _find_col(df, YEARBUILT_ALIASES)
         if src_yb is not None:
             s = pd.to_numeric(df[src_yb], errors="coerce")
             try:
@@ -241,11 +238,7 @@ def _ensure_quartile_cols(df: pd.DataFrame) -> pd.DataFrame:
 
     # YearRemodAdd_Q
     if "YearRemodAdd_Q" not in df.columns:
-        src_yr = None
-        if "YearRemodAdd" in df.columns:
-            src_yr = "YearRemodAdd"
-        else:
-            src_yr = _find_col(df, YEARREMOD_ALIASES)
+        src_yr = "YearRemodAdd" if "YearRemodAdd" in df.columns else _find_col(df, YEARREMOD_ALIASES)
         if src_yr is not None:
             s = pd.to_numeric(df[src_yr], errors="coerce")
             try:
@@ -382,10 +375,11 @@ def montar_resumo(carac_exib: str, carac_col: str, explic_md: str, target_col: s
 # ============== PIPELINE de 1 CARACTERÍSTICA ==============
 
 def analisar_caracteristica(df, carac_exib_ou_col, target_col, max_niveis, alpha=0.05, run_ks=False):
+    """Retorna (texto, box_np, qq_np, tab_princ, tab_post, csv_princ, csv_post, resumo, tab_resumo_min)"""
     try:
         carac_col = resolve_feature(carac_exib_ou_col, df)
         if carac_col is None or target_col not in df.columns:
-            return _msg_err("Colunas inválidas (verifique etiqueta e alvo)."), None, None, None, None, None, None, ""
+            return _msg_err("Colunas inválidas (verifique etiqueta e alvo)."), None, None, None, None, None, None, "", pd.DataFrame()
 
         cont = df[carac_col].value_counts(dropna=False)
         niveis = cont.head(max_niveis).index.tolist()
@@ -436,9 +430,20 @@ def analisar_caracteristica(df, carac_exib_ou_col, target_col, max_niveis, alpha
         csv_post  = _to_csv_bytes(tab_post)
         resumo = montar_resumo(carac_exib_ou_col, carac_col, "\n".join(explic), target_col)
 
-        return "\n".join(explic), box_np, qq_np, tab_princ, tab_post, csv_princ, csv_post, resumo
+        # Tabela-resumo compacta (para mostrar no Resultado 1)
+        tab_resumo_min = pd.DataFrame([{
+            "Característica": str(carac_exib_ou_col),
+            "Coluna real": str(carac_col),
+            "N níveis": int(len(niveis)),
+            "Normalidade (Shapiro)": "OK" if normal_ok else "Violada",
+            "Homogeneidade (Levene)": "OK" if homoc_ok else "Violada",
+            "Método": metodo,
+            "Pós-hoc": posthoc
+        }])
+
+        return "\n".join(explic), box_np, qq_np, tab_princ, tab_post, csv_princ, csv_post, resumo, tab_resumo_min
     except Exception as e:
-        return _msg_err(f"Erro ao analisar '{carac_exib_ou_col}': {e}\n{traceback.format_exc()}"), None, None, None, None, None, None, ""
+        return _msg_err(f"Erro ao analisar '{carac_exib_ou_col}': {e}\n{traceback.format_exc()}"), None, None, None, None, None, None, "", pd.DataFrame()
 
 # ============== UI TEXTOS ==============
 
@@ -464,6 +469,17 @@ label.svelte-1ipelgc input[type="checkbox"] + span {
 }
 .svelte-1ipelgc img, .gr-image img {
   margin-left: auto; margin-right: auto; display: block;
+}
+/* Ajusta os textareas dos resumos */
+#resumo1 textarea,
+#resumo2 textarea,
+#resumo3 textarea {
+  min-height: 220px !important;
+  max-height: none !important;
+  overflow-y: auto !important;
+  font-size: 0.95rem;
+  line-height: 1.35;
+  resize: vertical !important;
 }
 """
 
@@ -494,7 +510,7 @@ def ui_run(arquivo, max_niveis, alpha, do_ks, chosen_tags, etiqueta_col):
     df, msg = carregar_dados(arquivo)
     if df is None:
         return (msg, None, None,
-                "", None, None, pd.DataFrame(), pd.DataFrame(), "",
+                "", None, None, pd.DataFrame(), pd.DataFrame(), "", pd.DataFrame(),
                 "", None, None, pd.DataFrame(), pd.DataFrame(), "",
                 "", None, None, pd.DataFrame(), pd.DataFrame(), "",
                 [], False)
@@ -502,7 +518,7 @@ def ui_run(arquivo, max_niveis, alpha, do_ks, chosen_tags, etiqueta_col):
     target_col = detectar_target(df)
     if target_col is None:
         return (_msg_err("Não encontrei a coluna alvo (ex.: 'SalePrice' ou 'Preço de Venda')."), None, None,
-                "", None, None, pd.DataFrame(), pd.DataFrame(), "",
+                "", None, None, pd.DataFrame(), pd.DataFrame(), "", pd.DataFrame(),
                 "", None, None, pd.DataFrame(), pd.DataFrame(), "",
                 "", None, None, pd.DataFrame(), pd.DataFrame(), "",
                 _all_categorical_columns(df, int(max_niveis)), False)
@@ -510,7 +526,6 @@ def ui_run(arquivo, max_niveis, alpha, do_ks, chosen_tags, etiqueta_col):
     resumo, hist_np, box_np = eda_basica(df, target_col)
     status = msg + "\n\n" + resumo
 
-    # limitar/validar seleção (exatamente 3)
     selected = list(chosen_tags or [])
     selected_ok, faltando = validar_features(df, selected)
     if faltando:
@@ -522,17 +537,17 @@ def ui_run(arquivo, max_niveis, alpha, do_ks, chosen_tags, etiqueta_col):
         for lab in selected_ok:
             outs.append(analisar_caracteristica(df, lab, target_col, int(max_niveis), float(alpha), bool(do_ks)))
     while len(outs) < 3:
-        outs.append(("", None, None, None, None, None, None, ""))
+        outs.append(("", None, None, None, None, None, None, "", pd.DataFrame()))
 
-    (t1, b1, q1, tab1, ph1, csv1a, csv1b, r1), \
-    (t2, b2, q2, tab2, ph2, csv2a, csv2b, r2), \
-    (t3, b3, q3, tab3, ph3, csv3a, csv3b, r3) = outs[:3]
+    (t1, b1, q1, tab1, ph1, csv1a, csv1b, r1, sum1), \
+    (t2, b2, q2, tab2, ph2, csv2a, csv2b, r2, _), \
+    (t3, b3, q3, tab3, ph3, csv3a, csv3b, r3, _) = outs[:3]
 
     etiqueta_choices = _all_categorical_columns(df, int(max_niveis))
     return (
         status, hist_np, box_np,
         t1, b1, q1, (tab1 if isinstance(tab1, pd.DataFrame) else pd.DataFrame()),
-        (ph1 if isinstance(ph1, pd.DataFrame) else pd.DataFrame()), r1,
+        (ph1 if isinstance(ph1, pd.DataFrame) else pd.DataFrame()), r1, (sum1 if isinstance(sum1, pd.DataFrame) else pd.DataFrame()),
         t2, b2, q2, (tab2 if isinstance(tab2, pd.DataFrame) else pd.DataFrame()),
         (ph2 if isinstance(ph2, pd.DataFrame) else pd.DataFrame()), r2,
         t3, b3, q3, (tab3 if isinstance(tab3, pd.DataFrame) else pd.DataFrame()),
@@ -560,9 +575,9 @@ def ui_clear():
     empty_txt = ""
     return (
         empty_txt, none_img, none_img,                     # status, hist, box do alvo
-        empty_txt, none_img, none_img, empty_df, empty_df, empty_txt,  # bloco 1
-        empty_txt, none_img, none_img, empty_df, empty_df, empty_txt,  # bloco 2
-        empty_txt, none_img, none_img, empty_df, empty_df, empty_txt,  # bloco 3
+        empty_txt, none_img, none_img, empty_df, empty_df, empty_txt, empty_df,  # bloco 1 + sum1
+        empty_txt, none_img, none_img, empty_df, empty_df, empty_txt,            # bloco 2
+        empty_txt, none_img, none_img, empty_df, empty_df, empty_txt,            # bloco 3
         gr.update(choices=[], value=None),                 # etiqueta_col
         gr.update(interactive=False),                      # btn (desabilita)
         gr.update(value=[]),                               # tags (desmarca)
@@ -619,77 +634,52 @@ with gr.Blocks(title="ANOVA — Ames Housing (UnB/PPCA)", css=CUSTOM_CSS) as dem
             gr.Markdown("---")
             gr.Markdown("## Resultados por característica")
 
-            # Resultado 1
-            gr.Markdown("### Resultado 1")
-            out_txt1 = gr.Markdown()
-            out_box1 = gr.Image(type="numpy", label="Boxplot por níveis",
-                                interactive=False, show_download_button=False)
-            out_qq1  = gr.Image(type="numpy", label="QQ-plot dos resíduos",
-                                interactive=False, show_download_button=False)
-            out_tab1 = gr.Dataframe(label="Teste global (ANOVA / Welch / Kruskal)", wrap=True)
-            out_ph1  = gr.Dataframe(label="Pós-hoc (Tukey / Games-Howell)", wrap=True)
-            resumo1  = gr.Textbox(label="Resumo para relatório",
-                label="Resumo para relatório",
-                lines=8,            # altura inicial maior
-                max_lines=32,       # pode crescer sem ficar espremido
-                show_copy_button=True,
-                elem_id="resumo1"
-            )
+            # ===== Resultado 1 =====
+            with gr.Accordion("📊 Resultado 1 — Detalhes", open=True):
+                out_txt1 = gr.Markdown()
+                with gr.Row():
+                    out_box1 = gr.Image(type="numpy", label="Boxplot por níveis",
+                                        interactive=False, show_download_button=False)
+                    out_qq1  = gr.Image(type="numpy", label="QQ-plot dos resíduos",
+                                        interactive=False, show_download_button=False)
+                with gr.Row():
+                    out_tab1 = gr.Dataframe(label="Teste global (ANOVA / Welch / Kruskal)", wrap=True)
+                    out_ph1  = gr.Dataframe(label="Pós-hoc (Tukey / Games-Howell)", wrap=True)
+                resumo1  = gr.Textbox(label="Resumo para relatório", lines=10, max_lines=50,
+                                      show_copy_button=True, elem_id="resumo1")
+                sum_tab1 = gr.Dataframe(label="Resumo compacto", wrap=True)
 
-            # Resultado 2
-            gr.Markdown("### Resultado 2")
-            out_txt2 = gr.Markdown()
-            out_box2 = gr.Image(type="numpy", interactive=False, show_download_button=False)
-            out_qq2  = gr.Image(type="numpy", interactive=False, show_download_button=False)
-            out_tab2 = gr.Dataframe(wrap=True)
-            out_ph2  = gr.Dataframe(wrap=True)
-            resumo2  = gr.Textbox(label="Resumo para relatório",
-                label="Resumo para relatório",
-                lines=8,            # altura inicial maior
-                max_lines=32,       # pode crescer sem ficar espremido
-                show_copy_button=True,
-                elem_id="resumo2"
-            )
+            # ===== Resultado 2 =====
+            with gr.Accordion("📊 Resultado 2 — Detalhes", open=False):
+                out_txt2 = gr.Markdown()
+                with gr.Row():
+                    out_box2 = gr.Image(type="numpy", interactive=False, show_download_button=False)
+                    out_qq2  = gr.Image(type="numpy", interactive=False, show_download_button=False)
+                with gr.Row():
+                    out_tab2 = gr.Dataframe(wrap=True)
+                    out_ph2  = gr.Dataframe(wrap=True)
+                resumo2  = gr.Textbox(label="Resumo para relatório", lines=10, max_lines=50,
+                                      show_copy_button=True, elem_id="resumo2")
 
-            # Resultado 3
-            gr.Markdown("### Resultado 3")
-            out_txt3 = gr.Markdown()
-            out_box3 = gr.Image(type="numpy", interactive=False, show_download_button=False)
-            out_qq3  = gr.Image(type="numpy", interactive=False, show_download_button=False)
-            out_tab3 = gr.Dataframe(wrap=True)
-            out_ph3  = gr.Dataframe(wrap=True)
-            resumo3  = gr.Textbox(label="Resumo para relatório",
-                label="Resumo para relatório",
-                lines=8,            # altura inicial maior
-                max_lines=32,       # pode crescer sem ficar espremido
-                show_copy_button=True,
-                elem_id="resumo3"
-            )
+            # ===== Resultado 3 =====
+            with gr.Accordion("📊 Resultado 3 — Detalhes", open=False):
+                out_txt3 = gr.Markdown()
+                with gr.Row():
+                    out_box3 = gr.Image(type="numpy", interactive=False, show_download_button=False)
+                    out_qq3  = gr.Image(type="numpy", interactive=False, show_download_button=False)
+                with gr.Row():
+                    out_tab3 = gr.Dataframe(wrap=True)
+                    out_ph3  = gr.Dataframe(wrap=True)
+                resumo3  = gr.Textbox(label="Resumo para relatório", lines=10, max_lines=50,
+                                      show_copy_button=True, elem_id="resumo3")
 
-            # Resumos: altura maior e sem truncar
-            resumo1 textarea,
-            resumo2 textarea,
-            resumo3 textarea {
-              min-height: 180px !important;   /* dá um respiro melhor */
-              max-height: none !important;     /* não limita a expansão */
-              overflow-y: auto !important;     /* rolagem só quando necessário */
-              line-height: 1.35;
-              font-size: 0.95rem;              /* legível sem ficar gigante */
-            }
-
-            #opcional: deixa o textarea redimensionável pelo usuário
-            #resumo1 textarea,
-            #resumo2 textarea,
-            #resumo3 textarea {
-            #  resize: vertical !important;
-            #}
-
+    # Clique do botão — retorna também as choices para o dropdown e o estado do botão
     evt = btn.click(
         fn=ui_run,
         inputs=[arquivo, max_niveis, alpha, do_ks, tags, etiqueta_col],
         outputs=[
             status_md, img_hist, img_box,
-            out_txt1, out_box1, out_qq1, out_tab1, out_ph1, resumo1,
+            out_txt1, out_box1, out_qq1, out_tab1, out_ph1, resumo1, sum_tab1,
             out_txt2, out_box2, out_qq2, out_tab2, out_ph2, resumo2,
             out_txt3, out_box3, out_qq3, out_tab3, out_ph3, resumo3,
             etiqueta_col,  # atualiza choices
@@ -697,20 +687,23 @@ with gr.Blocks(title="ANOVA — Ames Housing (UnB/PPCA)", css=CUSTOM_CSS) as dem
         ]
     )
 
+    # Habilita/desabilita o botão quando o usuário muda as tags
     tags.change(fn=on_tags_change, inputs=[tags], outputs=[btn])
 
+    # Aplicar preset: troca seleção de 'tags' e já define o estado do botão
     preset.change(
         fn=on_preset_change,
         inputs=[preset, gr.State(list(FEATURE_ALIASES.keys()))],
         outputs=[tags, btn]
     )
 
+    # Limpar tudo
     btn_clear.click(
         fn=ui_clear,
         inputs=None,
         outputs=[
             status_md, img_hist, img_box,
-            out_txt1, out_box1, out_qq1, out_tab1, out_ph1, resumo1,
+            out_txt1, out_box1, out_qq1, out_tab1, out_ph1, resumo1, sum_tab1,
             out_txt2, out_box2, out_qq2, out_tab2, out_ph2, resumo2,
             out_txt3, out_box3, out_qq3, out_tab3, out_ph3, resumo3,
             etiqueta_col, btn, tags, preset
