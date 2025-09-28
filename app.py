@@ -1,9 +1,8 @@
 # -*- coding: utf-8 -*-
-# PPCA/UnB — Ames Housing
-# ANOVA em SalePrice / Preço de venda — com escolha automática do teste e pós-hoc
-# Seleção de 3 características exatas ou 3 presets (A/B/C).
-# Inclui: botão "Limpar", accordions, resumo compacto (tabela) nos 3 resultados,
-# criação de YearBuilt_Q / YearRemodAdd_Q (EN/PT), e resumo estatístico do alvo em tabela.
+
+# --------------------------PPCA/UnB — Ames Housing
+# -------------------------- ANOVA em SalePrice / Preço de venda — com escolha automática do teste e pós-hoc
+# -------------------------- Seleção de 3 características exatas ou 3 configurações pré-definidas e já estudadas (A/B/C):
 
 import os, io, math, re, unicodedata, traceback
 from typing import Optional, List, Tuple, Dict
@@ -26,7 +25,9 @@ from statsmodels.stats.oneway import anova_oneway  # Welch
 
 import scikit_posthocs as sp  # se posthoc_gameshowell não existir, caímos no pingouin
 
-# =============== CONFIG ===============
+# --------------------------
+# CONFIG do top da página
+# --------------------------
 
 AUTHOR_NAME = "Luiz Alexandre Rodrigues Silva"
 
@@ -44,21 +45,33 @@ DEFAULT_DATA_CANDIDATES = [
     "ames_traduzido.csv",
 ]
 
-# ============== PRESETS ==============
+# --------------------------
+#  PRESETS - criando as 3 configurações pré-definidas para trabalhar o relatório
+# --------------------------
 
 PRESETS = {
+
+# -------------------------- A - compara a variação de preços de venda de imovéis baseados na Ames Housing considerando qual o Bairro do imóvel, qual o Estilo da Casa e o Tipo de Telhado.    
+    
     "A – Bairro / Estilo da Casa / Tipo de Telhado": [
         "Bairro", "Estilo da Casa", "Tipo de Telhado"
     ],
+
+# -------------------------- B - compara a variação de preços de venda de imovéis baseados na Ames Housing considerando se o imóvel tem Aquecedor, quanto às condições das instalações elétricas e se possui Central de Ar Condicionado.
     "B – Aquecimento / Elétrica / Ar Condicionado Central": [
         "Aquecimento", "Elétrica", "Ar Condicionado Central"
     ],
+
+# -------------------------- C - compara a variação de preços de venda de imovéis baseados na Ames Housing considerando o Ano que foi construída, o Ano em que foi reformada e as condições gerais do Imóvel.
+    
     "C – Ano de Construção (Q1..Q4) / Ano de Reforma (Q1..Q4) / Condição Geral": [
         "Ano de Construção (Q1..Q4)", "Ano de Reforma (Q1..Q4)", "Condição Geral"
     ],
 }
 
-# ================== UTILS ==================
+# --------------------------
+# criando as UTILS do app
+# --------------------------
 
 def _file_or_none(p: str) -> Optional[str]:
     return p if os.path.exists(p) else None
@@ -104,7 +117,9 @@ def _fmt_num_pt(v: float, casas: int = 2) -> str:
     except Exception:
         return str(v)
 
-# ================== TARGET ==================
+# --------------------------
+# TARGET - criando o alvo
+# --------------------------
 
 TARGET_ALIASES = [
     "SalePrice", "Sale Price", "Sale_Price",
@@ -124,7 +139,9 @@ def detectar_target(df: pd.DataFrame) -> Optional[str]:
             return c
     return None
 
-# ============== ETIQUETAS & ALIASES ==============
+# --------------------------
+# criando as ETIQUETAS & ALIASES do app
+# --------------------------
 
 FEATURE_ALIASES: Dict[str, List[str]] = {
     # Localização
@@ -199,7 +216,10 @@ def resolve_feature(display_or_column: str, df: pd.DataFrame) -> Optional[str]:
             return c
     return None
 
-# ============== QUARTIS (EN ↔ PT) ==============
+
+# -------------------------- 
+# QUARTIS (EN ↔ PT) - já fazendo a correlação para tradução
+# --------------------------
 
 YEARBUILT_ALIASES = [
     "YearBuilt", "AnoConstrucao", "AnoConstrução", "Ano de Construção",
@@ -243,7 +263,9 @@ def _ensure_quartile_cols(df: pd.DataFrame) -> pd.DataFrame:
 
     return df
 
-# ============== DADOS & EDA ==============
+# --------------------------
+# carregando os DADOS da planilha csv e apresentando o primeiro relatório do EDA - Resumo estatístico
+# --------------------------
 
 def carregar_dados(arquivo: Optional[gr.File]):
     """Carrega CSV do upload ou dos paths padrão e garante YearBuilt_Q / YearRemodAdd_Q."""
@@ -306,7 +328,9 @@ def eda_basica(df: pd.DataFrame, target_col: str):
 
     return texto_md, hist_np, box_np
 
-# ============== TESTES =================
+# --------------------------
+# realizando TESTES para ver se os qqplot irão imprimir algo em tela
+# --------------------------
 
 def _qqplot(residuos: np.ndarray, titulo: str) -> np.ndarray:
     fig = plt.figure(figsize=(5,5))
@@ -392,7 +416,9 @@ def montar_resumo(carac_exib: str, carac_col: str, explic_md: str, target_col: s
             f"os pressupostos foram avaliados ({sh}; {le}). "
             f"Adotou-se {metodo.replace('**','')}. Detalhes e comparações no apêndice.")
 
-# ============== PIPELINE (1 característica) ==============
+# --------------------------
+# criando o modelo do PIPELINE (1 característica)
+# --------------------------
 
 def analisar_caracteristica(df, carac_exib_ou_col, target_col, max_niveis, alpha=0.05, run_ks=False):
     """Retorna (texto, box_np, qq_np, tab_princ, tab_post, csv_princ, csv_post, resumo, tab_resumo_min)"""
@@ -464,7 +490,9 @@ def analisar_caracteristica(df, carac_exib_ou_col, target_col, max_niveis, alpha
     except Exception as e:
         return _msg_err(f"Erro ao analisar '{carac_exib_ou_col}': {e}\n{traceback.format_exc()}"), None, None, None, None, None, None, "", pd.DataFrame()
 
-# ============== UI TEXTOS ==============
+# --------------------------
+# colocando os textos da interface inicial do APP (textos apresentação)
+# --------------------------
 
 HEADER_MD = f"""
 # 🧪 ANOVA — Ames Housing, usando uma tabela traduzida (UnB/PPCA)
@@ -510,7 +538,9 @@ label.svelte-1ipelgc input[type="checkbox"] + span {
 }
 """
 
-# ============== VALIDAÇÃO EXTRA ==============
+# --------------------------
+# realizando VALIDAÇÃO EXTRA
+# --------------------------
 
 def validar_features(df: pd.DataFrame, labels: List[str]) -> Tuple[List[str], List[str]]:
     ok, faltando = [], []
@@ -521,7 +551,9 @@ def validar_features(df: pd.DataFrame, labels: List[str]) -> Tuple[List[str], Li
             faltando.append(lab)
     return ok, faltando
 
-# ============== UI CALLBACKS ==============
+# --------------------------
+# guardando a interface e chamadas do app - UI CALLBACKS
+# --------------------------
 
 def ui_run(arquivo, max_niveis, alpha, do_ks, chosen_tags):
     df, msg = carregar_dados(arquivo)
@@ -599,7 +631,9 @@ def ui_clear():
         gr.update(value=None)                              # preset (limpa)
     )
 
-# ============== UI BUILD ==============
+# --------------------------
+# Construção geral da interface do app- UI BUILD
+# --------------------------
 
 with gr.Blocks(title="ANOVA — Ames Housing (UnB/PPCA)", css=CUSTOM_CSS) as demo:
     # Logos
@@ -686,7 +720,9 @@ with gr.Blocks(title="ANOVA — Ames Housing (UnB/PPCA)", css=CUSTOM_CSS) as dem
                                       show_copy_button=True, elem_id="resumo3")
                 sum_tab3 = gr.Dataframe(label="Resumo compacto", wrap=True)
 
-    # Clique do botão — retorna outputs incluindo os 3 resumos compactos
+# --------------------------
+# Clique do botão — retorna outputs nos 3 resumos
+# --------------------------
     evt = btn.click(
         fn=ui_run,
         inputs=[arquivo, max_niveis, alpha, do_ks, tags],
@@ -698,17 +734,23 @@ with gr.Blocks(title="ANOVA — Ames Housing (UnB/PPCA)", css=CUSTOM_CSS) as dem
         ]
     )
 
-    # Habilita/desabilita o botão quando o usuário muda as tags
+# --------------------------
+# Habilita/desabilita o botão quando o usuário muda as tags
+# --------------------------
     tags.change(fn=on_tags_change, inputs=[tags], outputs=[btn])
 
-    # Aplicar preset: troca seleção de 'tags' e já define o estado do botão
+# --------------------------
+# Aplicar preset: troca seleção de 'tags' e já define o estado do botão
+# --------------------------
     preset.change(
         fn=on_preset_change,
         inputs=[preset, gr.State(list(FEATURE_ALIASES.keys()))],
         outputs=[tags, btn]
     )
 
-    # Limpar tudo
+# --------------------------
+# BOTÃO PARA Limpar tudo, pra melhorar a performance e não estourar o buffer da aplicação
+# --------------------------
     btn_clear.click(
         fn=ui_clear,
         inputs=None,
@@ -723,6 +765,8 @@ with gr.Blocks(title="ANOVA — Ames Housing (UnB/PPCA)", css=CUSTOM_CSS) as dem
 
     gr.Markdown(FOOTER_MD)
 
-# ============== LAUNCH ==============
+# --------------------------
+# fazer rodar o APP - LAUNCH
+# --------------------------
 if __name__ == "__main__":
     demo.launch(server_name="0.0.0.0", server_port=int(os.getenv("PORT", 7860)))
