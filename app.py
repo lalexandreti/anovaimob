@@ -628,7 +628,13 @@ with gr.Blocks(title="ANOVA — Ames Housing (UnB/PPCA)", css=CUSTOM_CSS) as dem
                                 interactive=False, show_download_button=False)
             out_tab1 = gr.Dataframe(label="Teste global (ANOVA / Welch / Kruskal)", wrap=True)
             out_ph1  = gr.Dataframe(label="Pós-hoc (Tukey / Games-Howell)", wrap=True)
-            resumo1  = gr.Textbox(label="Resumo para relatório")
+            resumo1  = gr.Textbox(label="Resumo para relatório",
+                label="Resumo para relatório",
+                lines=8,            # altura inicial maior
+                max_lines=32,       # pode crescer sem ficar espremido
+                show_copy_button=True,
+                elem_id="resumo1"
+            )
 
             # Resultado 2
             gr.Markdown("### Resultado 2")
@@ -637,7 +643,13 @@ with gr.Blocks(title="ANOVA — Ames Housing (UnB/PPCA)", css=CUSTOM_CSS) as dem
             out_qq2  = gr.Image(type="numpy", interactive=False, show_download_button=False)
             out_tab2 = gr.Dataframe(wrap=True)
             out_ph2  = gr.Dataframe(wrap=True)
-            resumo2  = gr.Textbox(label="Resumo para relatório")
+            resumo2  = gr.Textbox(label="Resumo para relatório",
+                label="Resumo para relatório",
+                lines=8,            # altura inicial maior
+                max_lines=32,       # pode crescer sem ficar espremido
+                show_copy_button=True,
+                elem_id="resumo2"
+            )
 
             # Resultado 3
             gr.Markdown("### Resultado 3")
@@ -646,7 +658,31 @@ with gr.Blocks(title="ANOVA — Ames Housing (UnB/PPCA)", css=CUSTOM_CSS) as dem
             out_qq3  = gr.Image(type="numpy", interactive=False, show_download_button=False)
             out_tab3 = gr.Dataframe(wrap=True)
             out_ph3  = gr.Dataframe(wrap=True)
-            resumo3  = gr.Textbox(label="Resumo para relatório")
+            resumo3  = gr.Textbox(label="Resumo para relatório",
+                label="Resumo para relatório",
+                lines=8,            # altura inicial maior
+                max_lines=32,       # pode crescer sem ficar espremido
+                show_copy_button=True,
+                elem_id="resumo3"
+            )
+
+            # Resumos: altura maior e sem truncar
+            resumo1 textarea,
+            resumo2 textarea,
+            resumo3 textarea {
+              min-height: 180px !important;   /* dá um respiro melhor */
+              max-height: none !important;     /* não limita a expansão */
+              overflow-y: auto !important;     /* rolagem só quando necessário */
+              line-height: 1.35;
+              font-size: 0.95rem;              /* legível sem ficar gigante */
+            }
+
+            #opcional: deixa o textarea redimensionável pelo usuário
+            #resumo1 textarea,
+            #resumo2 textarea,
+            #resumo3 textarea {
+            #  resize: vertical !important;
+            #}
 
     evt = btn.click(
         fn=ui_run,
