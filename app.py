@@ -165,7 +165,7 @@ FEATURE_ALIASES: Dict[str, List[str]] = {
     # Quartis (criadas no carregamento)
     "Ano de Construção (Q1..Q4)": ["YearBuilt_Q"],
     "Ano de Reforma (Q1..Q4)": ["YearRemodAdd_Q"],
-]
+    ]
 
 LEGACY_TAGS_EN = [
     "Neighborhood", "GarageType", "GarageFinish", "GarageCond", "GarageQual",
@@ -175,7 +175,7 @@ LEGACY_TAGS_EN = [
     "Exterior1st", "Exterior2nd", "MasVnrType", "RoofStyle", "RoofMatl",
     "KitchenQual", "BsmtQual", "BsmtCond", "BsmtExposure", "LotShape",
     "LotConfig", "MSZoning", "Street", "Alley",
-]
+    ]
 
 def resolve_feature(display_or_column: str, df: pd.DataFrame) -> Optional[str]:
     cols = list(df.columns)
@@ -209,12 +209,12 @@ def listar_categoricas(df: pd.DataFrame, max_card: int = 30) -> List[str]:
 YEARBUILT_ALIASES = [
     "YearBuilt", "AnoConstrucao", "AnoConstrução", "Ano de Construção",
     "Ano_Construcao", "Ano_Construção"
-]
+    ]
 YEARREMOD_ALIASES = [
     "YearRemodAdd", "AnoReforma", "Ano de Reforma", "AnoReformaOuAdicao",
     "Ano Reforma ou Adição", "Ano_Reforma", "Ano_Reforma_ou_Adicao",
     "Ano de Reforma ou Adição"
-]
+    ]
 
 def _find_col(df: pd.DataFrame, candidates: List[str]) -> Optional[str]:
     cand_norm = {_norm(x) for x in candidates}
