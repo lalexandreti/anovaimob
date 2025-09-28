@@ -1,9 +1,7 @@
 # -*- coding: utf-8 -*-
 # PPCA/UnB — Ames Housing
 # ANOVA em SalePrice / Preço de venda — com escolha automática do teste e pós-hoc
-# Seleção de 3 características exatas ou 3 presets (A/B/C) e dropdown de etiquetas.
-# Inclui botão "Limpar" (reset), accordions nos resultados, tabela-resumo do Resultado 1
-# e criação de YearBuilt_Q / YearRemodAdd_Q a partir de colunas EN/PT.
+# Seleção de 3 características exatas ou 3 presets (A/B/C) que estão no relatório.
 
 import os, io, math, re, unicodedata, traceback
 from typing import Optional, List, Tuple, Dict
@@ -44,7 +42,7 @@ DEFAULT_DATA_CANDIDATES = [
     "ames_traduzido.csv",
 ]
 
-# ============== PRESETS E LISTA CURADA ==============
+# ============== PRESETS ==============
 
 PRESETS = {
     "A – Bairro / Estilo da Casa / Tipo de Telhado": [
@@ -57,12 +55,6 @@ PRESETS = {
         "Ano de Construção (Q1..Q4)", "Ano de Reforma (Q1..Q4)", "Condição Geral"
     ],
 }
-
-CURATED_FEATURES_EN = [
-    "Neighborhood", "HouseStyle", "RoofStyle",
-    "Heating", "Electrical", "CentralAir",
-    "YearBuilt_Q", "YearRemodAdd_Q", "OverallCond",
-]
 
 # ================== UTILS ==================
 
@@ -106,12 +98,9 @@ def _fmt_num_pt(v: float, casas: int = 2) -> str:
         if v is None or (isinstance(v, float) and (math.isnan(v) or math.isinf(v))):
             return "-"
         s = f"{float(v):,.{casas}f}"
-        # troca: 1,234,567.89  ->  1.234.567,89
         return s.replace(",", "§").replace(".", ",").replace("§", ".")
     except Exception:
         return str(v)
-
-
 
 # ================== TARGET ==================
 
@@ -193,33 +182,20 @@ LEGACY_TAGS_EN = [
 def resolve_feature(display_or_column: str, df: pd.DataFrame) -> Optional[str]:
     cols = list(df.columns)
     normmap = {_norm(c): c for c in cols}
-    # Já é coluna real?
     if _norm(display_or_column) in normmap:
         return normmap[_norm(display_or_column)]
-    # Mapa PT→EN/coluna real
     if display_or_column in FEATURE_ALIASES:
         for al in FEATURE_ALIASES[display_or_column]:
             if _norm(al) in normmap:
                 return normmap[_norm(al)]
-    # Legacy EN diretos
     for al in LEGACY_TAGS_EN:
         if _norm(display_or_column) == _norm(al) and _norm(al) in normmap:
             return normmap[_norm(al)]
-    # Heurística
     key = _norm(display_or_column)
     for c in cols:
         if key and (key in _norm(c) or _norm(c) in key):
             return c
     return None
-
-def listar_categoricas(df: pd.DataFrame, max_card: int = 30) -> List[str]:
-    out = []
-    for c in df.columns:
-        if df[c].dtype.name in ("object", "category", "bool"):
-            k = df[c].nunique(dropna=True)
-            if 2 <= k <= max_card:
-                out.append(c)
-    return sorted(out)
 
 # ============== QUARTIS (EN ↔ PT) ==============
 
@@ -267,21 +243,6 @@ def _ensure_quartile_cols(df: pd.DataFrame) -> pd.DataFrame:
 
 # ============== DADOS & EDA ==============
 
-def carregar_dados(arquivo: Optional[gr.File]):
-    try:
-        if arquivo is not None and hasattr(arquivo, "name"):
-            df = pd.read_csv(arquivo.name)
-            df = _ensure_quartile_cols(df)
-            return df, _msg_ok(f"CSV carregado do upload: {os.path.basename(arquivo.name)}")
-        for p in DEFAULT_DATA_CANDIDATES:
-            if os.path.exists(p):
-                df = pd.read_csv(p)
-                df = _ensure_quartile_cols(df)
-                return df, _msg_ok(f"CSV carregado de: {p}")
-        return None, _msg_warn("Nenhum CSV encontrado. Envie um arquivo ou coloque data/ames*.csv no repositório.")
-    except Exception as e:
-        return None, _msg_err(f"Falha ao ler CSV: {e}")
-
 def eda_basica(df: pd.DataFrame, target_col: str):
     if target_col not in df.columns:
         return _msg_err(f"Coluna alvo '{target_col}' não encontrada."), None, None
@@ -289,13 +250,11 @@ def eda_basica(df: pd.DataFrame, target_col: str):
     y = pd.to_numeric(df[target_col], errors="coerce")
     y_valid = y.dropna()
 
-    # estatísticos
     desc = y_valid.describe(percentiles=[0.25, 0.5, 0.75])
     faltantes = int(y.isna().sum())
     skew = float(y_valid.skew()) if len(y_valid) > 2 else float("nan")
     kurt = float(y_valid.kurtosis()) if len(y_valid) > 3 else float("nan")
 
-    # tabela markdown
     linhas = [
         f"### Resumo estatístico de **{target_col}**",
         "",
@@ -316,7 +275,6 @@ def eda_basica(df: pd.DataFrame, target_col: str):
     ]
     texto_md = "\n".join(linhas)
 
-    # figuras
     fig1 = plt.figure(figsize=(6, 4))
     plt.hist(y_valid, bins=40)
     plt.title(f"Histograma de {target_col}")
@@ -329,7 +287,6 @@ def eda_basica(df: pd.DataFrame, target_col: str):
     box_np = _fig_to_numpy(fig2)
 
     return texto_md, hist_np, box_np
-
 
 # ============== TESTES =================
 
@@ -417,7 +374,7 @@ def montar_resumo(carac_exib: str, carac_col: str, explic_md: str, target_col: s
             f"os pressupostos foram avaliados ({sh}; {le}). "
             f"Adotou-se {metodo.replace('**','')}. Detalhes e comparações no apêndice.")
 
-# ============== PIPELINE de 1 CARACTERÍSTICA ==============
+# ============== PIPELINE (1 característica) ==============
 
 def analisar_caracteristica(df, carac_exib_ou_col, target_col, max_niveis, alpha=0.05, run_ks=False):
     """Retorna (texto, box_np, qq_np, tab_princ, tab_post, csv_princ, csv_post, resumo, tab_resumo_min)"""
@@ -475,7 +432,6 @@ def analisar_caracteristica(df, carac_exib_ou_col, target_col, max_niveis, alpha
         csv_post  = _to_csv_bytes(tab_post)
         resumo = montar_resumo(carac_exib_ou_col, carac_col, "\n".join(explic), target_col)
 
-        # Tabela-resumo compacta (para mostrar no Resultado 1)
         tab_resumo_min = pd.DataFrame([{
             "Característica": str(carac_exib_ou_col),
             "Coluna real": str(carac_col),
@@ -497,8 +453,7 @@ HEADER_MD = f"""
 
 Aplicação desenvolvida pelo Mestrando **{AUTHOR_NAME}**.
 
-Selecione **exatamente 3 características** ou use um **preset (A/B/C)**. O botão **RODAR** só habilita com 3.
-Há também um **Dropdown de Etiqueta** com todas as colunas categóricas possíveis (inclui *_Q).
+Selecione **exatamente 3 características** ou use um dos **3 presets (A/B/C) que já foram testados**. O botão **RODAR** só é habilitado quando se seleciona 3 características.
 """
 
 FOOTER_MD = """
@@ -515,7 +470,7 @@ label.svelte-1ipelgc input[type="checkbox"] + span {
 .svelte-1ipelgc img, .gr-image img {
   margin-left: auto; margin-right: auto; display: block;
 }
-# Ajusta os textareas dos resumos #
+/* Ajusta os textareas dos resumos */
 #resumo1 textarea,
 #resumo2 textarea,
 #resumo3 textarea {
@@ -525,8 +480,8 @@ label.svelte-1ipelgc input[type="checkbox"] + span {
   font-size: 0.95rem;
   line-height: 1.35;
   resize: vertical !important;
-
-# Tabelas do resumo: bordas suaves e espaçamento melhor no tema escuro #
+}
+/* Tabelas markdown mais legíveis */
 .markdown-body table {
   border-collapse: collapse;
 }
@@ -534,14 +489,12 @@ label.svelte-1ipelgc input[type="checkbox"] + span {
 .markdown-body table th {
   border: 1px solid var(--border-color-primary);
   padding: 6px 10px;
-  
 }
 """
 
 # ============== VALIDAÇÃO EXTRA ==============
 
 def validar_features(df: pd.DataFrame, labels: List[str]) -> Tuple[List[str], List[str]]:
-    """Retorna (ok, faltando) com base no mapeamento resolve_feature."""
     ok, faltando = [], []
     for lab in labels:
         if resolve_feature(lab, df) is not None:
@@ -552,33 +505,23 @@ def validar_features(df: pd.DataFrame, labels: List[str]) -> Tuple[List[str], Li
 
 # ============== UI CALLBACKS ==============
 
-def _all_categorical_columns(df: pd.DataFrame, max_card: int = 30) -> List[str]:
-    cats = []
-    for c in df.columns:
-        if df[c].dtype == "object" or str(df[c].dtype) == "category" or c.endswith("_Q") or df[c].dtype == "bool":
-            k = df[c].nunique(dropna=True) if hasattr(df[c], "nunique") else 0
-            if 2 <= k <= max_card:
-                cats.append(c)
-    return sorted(set(cats))
-
-def ui_run(arquivo, max_niveis, alpha, do_ks, chosen_tags, etiqueta_col):
+def ui_run(arquivo, max_niveis, alpha, do_ks, chosen_tags):
     df, msg = carregar_dados(arquivo)
     if df is None:
+        # Preenche saídas com vazios
+        empty_df = pd.DataFrame()
         return (msg, None, None,
-                "", None, None, pd.DataFrame(), pd.DataFrame(), "", pd.DataFrame(),
-                "", None, None, pd.DataFrame(), pd.DataFrame(), "",
-                "", None, None, pd.DataFrame(), pd.DataFrame(), "",
-                gr.update(choices=[], value=None),  # dropdown
-                gr.update(interactive=False))       # botão
+                "", None, None, empty_df, empty_df, "", empty_df,
+                "", None, None, empty_df, empty_df, "",
+                "", None, None, empty_df, empty_df, "")
 
     target_col = detectar_target(df)
     if target_col is None:
+        empty_df = pd.DataFrame()
         return (_msg_err("Não encontrei a coluna alvo (ex.: 'SalePrice' ou 'Preço de Venda')."), None, None,
-                "", None, None, pd.DataFrame(), pd.DataFrame(), "", pd.DataFrame(),
-                "", None, None, pd.DataFrame(), pd.DataFrame(), "",
-                "", None, None, pd.DataFrame(), pd.DataFrame(), "",
-                gr.update(choices=_all_categorical_columns(df, int(max_niveis)), value=None),
-                gr.update(interactive=False))
+                "", None, None, empty_df, empty_df, "", empty_df,
+                "", None, None, empty_df, empty_df, "",
+                "", None, None, empty_df, empty_df, "")
 
     resumo, hist_np, box_np = eda_basica(df, target_col)
     status = msg + "\n\n" + resumo
@@ -587,30 +530,27 @@ def ui_run(arquivo, max_niveis, alpha, do_ks, chosen_tags, etiqueta_col):
     selected_ok, faltando = validar_features(df, selected)
     if faltando:
         status += "\n\n" + _msg_warn(f"As seguintes características não foram encontradas na base: {', '.join(faltando)}")
-    enable_btn = (len(selected_ok) == 3)
 
     outs = []
-    if enable_btn:
+    if len(selected_ok) == 3:
         for lab in selected_ok:
             outs.append(analisar_caracteristica(df, lab, target_col, int(max_niveis), float(alpha), bool(do_ks)))
     while len(outs) < 3:
         outs.append(("", None, None, None, None, None, None, "", pd.DataFrame()))
 
-    (t1, b1, q1, tab1, ph1, csv1a, csv1b, r1, sum1), \
-    (t2, b2, q2, tab2, ph2, csv2a, csv2b, r2, _), \
-    (t3, b3, q3, tab3, ph3, csv3a, csv3b, r3, _) = outs[:3]
+    (t1, b1, q1, tab1, ph1, _csv1a, _csv1b, r1, sum1), \
+    (t2, b2, q2, tab2, ph2, _csv2a, _csv2b, r2, sum2), \
+    (t3, b3, q3, tab3, ph3, _csv3a, _csv3b, r3, sum3) = outs[:3]
 
-    etiqueta_choices = _all_categorical_columns(df, int(max_niveis))
     return (
         status, hist_np, box_np,
         t1, b1, q1, (tab1 if isinstance(tab1, pd.DataFrame) else pd.DataFrame()),
-        (ph1 if isinstance(ph1, pd.DataFrame) else pd.DataFrame()), r1, (sum1 if isinstance(sum1, pd.DataFrame) else pd.DataFrame()),
+        (ph1 if isinstance(ph1, pd.DataFrame) else pd.DataFrame()), r1,
+        (sum1 if isinstance(sum1, pd.DataFrame) else pd.DataFrame()),
         t2, b2, q2, (tab2 if isinstance(tab2, pd.DataFrame) else pd.DataFrame()),
         (ph2 if isinstance(ph2, pd.DataFrame) else pd.DataFrame()), r2,
         t3, b3, q3, (tab3 if isinstance(tab3, pd.DataFrame) else pd.DataFrame()),
-        (ph3 if isinstance(ph3, pd.DataFrame) else pd.DataFrame()), r3,
-        gr.update(choices=etiqueta_choices, value=None),   # atualiza dropdown (choices)
-        gr.update(interactive=enable_btn)                  # habilita/desabilita botão
+        (ph3 if isinstance(ph3, pd.DataFrame) else pd.DataFrame()), r3
     )
 
 def on_tags_change(selected_list):
@@ -632,10 +572,9 @@ def ui_clear():
     empty_txt = ""
     return (
         empty_txt, none_img, none_img,                     # status, hist, box do alvo
-        empty_txt, none_img, none_img, empty_df, empty_df, empty_txt, empty_df,  # bloco 1 + sum1
+        empty_txt, none_img, none_img, empty_df, empty_df, empty_txt, empty_df,  # bloco 1 + resumo compacto
         empty_txt, none_img, none_img, empty_df, empty_df, empty_txt,            # bloco 2
         empty_txt, none_img, none_img, empty_df, empty_df, empty_txt,            # bloco 3
-        gr.update(choices=[], value=None),                 # etiqueta_col
         gr.update(interactive=False),                      # btn (desabilita)
         gr.update(value=[]),                               # tags (desmarca)
         gr.update(value=None)                              # preset (limpa)
@@ -644,6 +583,7 @@ def ui_clear():
 # ============== UI BUILD ==============
 
 with gr.Blocks(title="ANOVA — Ames Housing (UnB/PPCA)", css=CUSTOM_CSS) as demo:
+    # Logos
     with gr.Column():
         if _file_or_none(ASSETS["top_logo"]):
             gr.Image(value=ASSETS["top_logo"], show_download_button=False, interactive=False, label="", height=140)
@@ -671,11 +611,6 @@ with gr.Blocks(title="ANOVA — Ames Housing (UnB/PPCA)", css=CUSTOM_CSS) as dem
                 value=[]
             )
 
-            etiqueta_col = gr.Dropdown(
-                label="Etiqueta (lista com todas as colunas categóricas)",
-                choices=[], value=None, allow_custom_value=False
-            )
-
             with gr.Row():
                 btn = gr.Button("RODAR", variant="primary", interactive=False)
                 btn_clear = gr.Button("Limpar", variant="secondary")
@@ -700,11 +635,11 @@ with gr.Blocks(title="ANOVA — Ames Housing (UnB/PPCA)", css=CUSTOM_CSS) as dem
                     out_qq1  = gr.Image(type="numpy", label="QQ-plot dos resíduos",
                                         interactive=False, show_download_button=False)
                 with gr.Row():
-                    out_tab1 = gr.Dataframe(label="Teste global (ANOVA / Welch / Kruskal)", interactive=False)
-                    out_ph1  = gr.Dataframe(label="Pós-hoc (Tukey / Games-Howell)", interactive=False)
+                    out_tab1 = gr.Dataframe(label="Teste global (ANOVA / Welch / Kruskal)", wrap=True)
+                    out_ph1  = gr.Dataframe(label="Pós-hoc (Tukey / Games-Howell)", wrap=True)
                 resumo1  = gr.Textbox(label="Resumo para relatório", lines=10, max_lines=50,
                                       show_copy_button=True, elem_id="resumo1")
-                sum_tab1 = gr.Dataframe(label="Resumo compacto", interactive=False)
+                sum_tab1 = gr.Dataframe(label="Resumo compacto", wrap=True)
 
             # ===== Resultado 2 =====
             with gr.Accordion("📊 Resultado 2 — Detalhes", open=False):
@@ -713,8 +648,8 @@ with gr.Blocks(title="ANOVA — Ames Housing (UnB/PPCA)", css=CUSTOM_CSS) as dem
                     out_box2 = gr.Image(type="numpy", interactive=False, show_download_button=False)
                     out_qq2  = gr.Image(type="numpy", interactive=False, show_download_button=False)
                 with gr.Row():
-                    out_tab2 = gr.Dataframe(interactive=False)
-                    out_ph2  = gr.Dataframe(interactive=False)
+                    out_tab2 = gr.Dataframe(wrap=True)
+                    out_ph2  = gr.Dataframe(wrap=True)
                 resumo2  = gr.Textbox(label="Resumo para relatório", lines=10, max_lines=50,
                                       show_copy_button=True, elem_id="resumo2")
 
@@ -725,22 +660,20 @@ with gr.Blocks(title="ANOVA — Ames Housing (UnB/PPCA)", css=CUSTOM_CSS) as dem
                     out_box3 = gr.Image(type="numpy", interactive=False, show_download_button=False)
                     out_qq3  = gr.Image(type="numpy", interactive=False, show_download_button=False)
                 with gr.Row():
-                    out_tab3 = gr.Dataframe(interactive=False)
-                    out_ph3  = gr.Dataframe(interactive=False)
+                    out_tab3 = gr.Dataframe(wrap=True)
+                    out_ph3  = gr.Dataframe(wrap=True)
                 resumo3  = gr.Textbox(label="Resumo para relatório", lines=10, max_lines=50,
                                       show_copy_button=True, elem_id="resumo3")
 
-    # Clique do botão — retorna também as choices para o dropdown e o estado do botão
+    # Clique do botão — retorna outputs incluindo os 3 resumos compactos (sum_tab1 no R1; R2 e R3 herdados via texto/tabelas)
     evt = btn.click(
         fn=ui_run,
-        inputs=[arquivo, max_niveis, alpha, do_ks, tags, etiqueta_col],
+        inputs=[arquivo, max_niveis, alpha, do_ks, tags],
         outputs=[
             status_md, img_hist, img_box,
             out_txt1, out_box1, out_qq1, out_tab1, out_ph1, resumo1, sum_tab1,
             out_txt2, out_box2, out_qq2, out_tab2, out_ph2, resumo2,
-            out_txt3, out_box3, out_qq3, out_tab3, out_ph3, resumo3,
-            etiqueta_col,  # atualiza choices (via gr.update)
-            btn            # atualiza habilitação (interactive, via gr.update)
+            out_txt3, out_box3, out_qq3, out_tab3, out_ph3, resumo3
         ]
     )
 
@@ -763,7 +696,7 @@ with gr.Blocks(title="ANOVA — Ames Housing (UnB/PPCA)", css=CUSTOM_CSS) as dem
             out_txt1, out_box1, out_qq1, out_tab1, out_ph1, resumo1, sum_tab1,
             out_txt2, out_box2, out_qq2, out_tab2, out_ph2, resumo2,
             out_txt3, out_box3, out_qq3, out_tab3, out_ph3, resumo3,
-            etiqueta_col, btn, tags, preset
+            btn, tags, preset
         ]
     )
 
