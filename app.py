@@ -508,9 +508,9 @@ with gr.Blocks(title="ANOVA — Ames Housing (UnB/PPCA)", css=CUSTOM_CSS) as dem
     # Logos (MARCADOR em cima, PPCA logo logo abaixo)
     with gr.Column():
         if _file_or_none(ASSETS["top_logo"]):
-            gr.Image(value=ASSETS["top_logo"], show_download_button=False, interactive=False, label="", height=110)
+            gr.Image(value=ASSETS["top_logo"], show_download_button=False, interactive=False, label="", height=140)
         if _file_or_none(ASSETS["ppca_logo"]):
-            gr.Image(value=ASSETS["ppca_logo"], show_download_button=False, interactive=False, label="", height=40)
+            gr.Image(value=ASSETS["ppca_logo"], show_download_button=False, interactive=False, label="", height=60)
 
     gr.Markdown(HEADER_MD)
 
@@ -524,6 +524,11 @@ with gr.Blocks(title="ANOVA — Ames Housing (UnB/PPCA)", css=CUSTOM_CSS) as dem
             gr.Markdown("### Escolha por **etiquetas** (até 5) ou use o **menu rápido** / **extras**:")
             tags = gr.CheckboxGroup(choices=list(FEATURE_ALIASES.keys()), label="Etiquetas de características (PT)")
 
+    # estados para transportar as choices sem tentar setar como "valor" do componente
+    st_tags_choices  = gr.State([])
+    st_menu_choices  = gr.State([])
+    st_extra_choices = gr.State([])
+            
             # >>> Botão imediatamente após as etiquetas <<<
             btn = gr.Button("RODAR", variant="primary")
 
@@ -594,32 +599,24 @@ with gr.Blocks(title="ANOVA — Ames Housing (UnB/PPCA)", css=CUSTOM_CSS) as dem
             out_txt1, out_box1, out_qq1, out_tab1, out_ph1, resumo1,
             out_txt2, out_box2, out_qq2, out_tab2, out_ph2, resumo2,
             out_txt3, out_box3, out_qq3, out_tab3, out_ph3, resumo3,
-            tags,          # novas choices para CheckboxGroup
-            menu_rapido,   # novas choices para menu rápido
-            extra1         # usaremos esta saída para abastecer ambos os extras
+            st_tags_choices,      # << era "tags"
+            st_menu_choices,      # << era "menu_rapido"
+            st_extra_choices      # << era "extra1"
         ]
     )
 
     # Atualiza os choices do CheckboxGroup e dos Dropdowns com as listas retornadas
-    def _update_choices_dynamic(*args):
-        # últimas 3 entradas são: choices_tags, choices_menu, choices_extras
-        choices_tags = args[-3]
-        choices_menu = args[-2]
-        choices_extras = args[-1]
-        return (
-            gr.CheckboxGroup.update(choices=choices_tags),
-            gr.Dropdown.update(choices=choices_menu),
-            gr.Dropdown.update(choices=choices_extras),
-            gr.Dropdown.update(choices=choices_extras),
-        )
+    def _update_choices_dynamic(tags_choices, menu_choices, extra_choices):
+    return (
+        gr.CheckboxGroup.update(choices=tags_choices, value=None),    # limpa seleção antiga
+        gr.Dropdown.update(choices=menu_choices, value=None),
+        gr.Dropdown.update(choices=extra_choices, value=None),
+        gr.Dropdown.update(choices=extra_choices, value=None),
+    )
 
     evt.then(
         fn=_update_choices_dynamic,
-        inputs=[status_md, img_hist, img_box,
-                out_txt1, out_box1, out_qq1, out_tab1, out_ph1, resumo1,
-                out_txt2, out_box2, out_qq2, out_tab2, out_ph2, resumo2,
-                out_txt3, out_box3, out_qq3, out_tab3, out_ph3, resumo3,
-                tags, menu_rapido, extra1],
+        inputs=[st_tags_choices, st_menu_choices, st_extra_choices],
         outputs=[tags, menu_rapido, extra1, extra2]
     )
 
