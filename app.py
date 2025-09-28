@@ -1,7 +1,9 @@
 # -*- coding: utf-8 -*-
 # PPCA/UnB — Ames Housing
 # ANOVA em SalePrice / Preço de venda — com escolha automática do teste e pós-hoc
-# Seleção de 3 características exatas ou 3 presets (A/B/C) que estão no relatório.
+# Seleção de 3 características exatas ou 3 presets (A/B/C).
+# Inclui: botão "Limpar", accordions, resumo compacto (tabela) nos 3 resultados,
+# criação de YearBuilt_Q / YearRemodAdd_Q (EN/PT), e resumo estatístico do alvo em tabela.
 
 import os, io, math, re, unicodedata, traceback
 from typing import Optional, List, Tuple, Dict
@@ -243,6 +245,22 @@ def _ensure_quartile_cols(df: pd.DataFrame) -> pd.DataFrame:
 
 # ============== DADOS & EDA ==============
 
+def carregar_dados(arquivo: Optional[gr.File]):
+    """Carrega CSV do upload ou dos paths padrão e garante YearBuilt_Q / YearRemodAdd_Q."""
+    try:
+        if arquivo is not None and hasattr(arquivo, "name"):
+            df = pd.read_csv(arquivo.name)
+            df = _ensure_quartile_cols(df)
+            return df, _msg_ok(f"CSV carregado do upload: {os.path.basename(arquivo.name)}")
+        for p in DEFAULT_DATA_CANDIDATES:
+            if os.path.exists(p):
+                df = pd.read_csv(p)
+                df = _ensure_quartile_cols(df)
+                return df, _msg_ok(f"CSV carregado de: {p}")
+        return None, _msg_warn("Nenhum CSV encontrado. Envie um arquivo ou coloque data/ames*.csv no repositório.")
+    except Exception as e:
+        return None, _msg_err(f"Falha ao ler CSV: {e}")
+
 def eda_basica(df: pd.DataFrame, target_col: str):
     if target_col not in df.columns:
         return _msg_err(f"Coluna alvo '{target_col}' não encontrada."), None, None
@@ -453,7 +471,7 @@ HEADER_MD = f"""
 
 Aplicação desenvolvida pelo Mestrando **{AUTHOR_NAME}**.
 
-Selecione **exatamente 3 características** ou use um dos **3 presets (A/B/C) que já foram testados**. O botão **RODAR** só é habilitado quando se seleciona 3 características.
+Selecione **exatamente 3 características** ou use um **preset (A/B/C)**. O botão **RODAR** só habilita com 3.
 """
 
 FOOTER_MD = """
@@ -507,21 +525,20 @@ def validar_features(df: pd.DataFrame, labels: List[str]) -> Tuple[List[str], Li
 
 def ui_run(arquivo, max_niveis, alpha, do_ks, chosen_tags):
     df, msg = carregar_dados(arquivo)
+    empty_df = pd.DataFrame()
+
     if df is None:
-        # Preenche saídas com vazios
-        empty_df = pd.DataFrame()
         return (msg, None, None,
                 "", None, None, empty_df, empty_df, "", empty_df,
-                "", None, None, empty_df, empty_df, "",
-                "", None, None, empty_df, empty_df, "")
+                "", None, None, empty_df, empty_df, "", empty_df,
+                "", None, None, empty_df, empty_df, "", empty_df)
 
     target_col = detectar_target(df)
     if target_col is None:
-        empty_df = pd.DataFrame()
         return (_msg_err("Não encontrei a coluna alvo (ex.: 'SalePrice' ou 'Preço de Venda')."), None, None,
                 "", None, None, empty_df, empty_df, "", empty_df,
-                "", None, None, empty_df, empty_df, "",
-                "", None, None, empty_df, empty_df, "")
+                "", None, None, empty_df, empty_df, "", empty_df,
+                "", None, None, empty_df, empty_df, "", empty_df)
 
     resumo, hist_np, box_np = eda_basica(df, target_col)
     status = msg + "\n\n" + resumo
@@ -544,13 +561,15 @@ def ui_run(arquivo, max_niveis, alpha, do_ks, chosen_tags):
 
     return (
         status, hist_np, box_np,
-        t1, b1, q1, (tab1 if isinstance(tab1, pd.DataFrame) else pd.DataFrame()),
-        (ph1 if isinstance(ph1, pd.DataFrame) else pd.DataFrame()), r1,
-        (sum1 if isinstance(sum1, pd.DataFrame) else pd.DataFrame()),
-        t2, b2, q2, (tab2 if isinstance(tab2, pd.DataFrame) else pd.DataFrame()),
-        (ph2 if isinstance(ph2, pd.DataFrame) else pd.DataFrame()), r2,
-        t3, b3, q3, (tab3 if isinstance(tab3, pd.DataFrame) else pd.DataFrame()),
-        (ph3 if isinstance(ph3, pd.DataFrame) else pd.DataFrame()), r3
+        t1, b1, q1, (tab1 if isinstance(tab1, pd.DataFrame) else empty_df),
+        (ph1 if isinstance(ph1, pd.DataFrame) else empty_df), r1,
+        (sum1 if isinstance(sum1, pd.DataFrame) else empty_df),
+        t2, b2, q2, (tab2 if isinstance(tab2, pd.DataFrame) else empty_df),
+        (ph2 if isinstance(ph2, pd.DataFrame) else empty_df), r2,
+        (sum2 if isinstance(sum2, pd.DataFrame) else empty_df),
+        t3, b3, q3, (tab3 if isinstance(tab3, pd.DataFrame) else empty_df),
+        (ph3 if isinstance(ph3, pd.DataFrame) else empty_df), r3,
+        (sum3 if isinstance(sum3, pd.DataFrame) else empty_df)
     )
 
 def on_tags_change(selected_list):
@@ -572,9 +591,9 @@ def ui_clear():
     empty_txt = ""
     return (
         empty_txt, none_img, none_img,                     # status, hist, box do alvo
-        empty_txt, none_img, none_img, empty_df, empty_df, empty_txt, empty_df,  # bloco 1 + resumo compacto
-        empty_txt, none_img, none_img, empty_df, empty_df, empty_txt,            # bloco 2
-        empty_txt, none_img, none_img, empty_df, empty_df, empty_txt,            # bloco 3
+        empty_txt, none_img, none_img, empty_df, empty_df, empty_txt, empty_df,  # bloco 1 + sum1
+        empty_txt, none_img, none_img, empty_df, empty_df, empty_txt, empty_df,  # bloco 2 + sum2
+        empty_txt, none_img, none_img, empty_df, empty_df, empty_txt, empty_df,  # bloco 3 + sum3
         gr.update(interactive=False),                      # btn (desabilita)
         gr.update(value=[]),                               # tags (desmarca)
         gr.update(value=None)                              # preset (limpa)
@@ -652,6 +671,7 @@ with gr.Blocks(title="ANOVA — Ames Housing (UnB/PPCA)", css=CUSTOM_CSS) as dem
                     out_ph2  = gr.Dataframe(wrap=True)
                 resumo2  = gr.Textbox(label="Resumo para relatório", lines=10, max_lines=50,
                                       show_copy_button=True, elem_id="resumo2")
+                sum_tab2 = gr.Dataframe(label="Resumo compacto", wrap=True)
 
             # ===== Resultado 3 =====
             with gr.Accordion("📊 Resultado 3 — Detalhes", open=False):
@@ -664,16 +684,17 @@ with gr.Blocks(title="ANOVA — Ames Housing (UnB/PPCA)", css=CUSTOM_CSS) as dem
                     out_ph3  = gr.Dataframe(wrap=True)
                 resumo3  = gr.Textbox(label="Resumo para relatório", lines=10, max_lines=50,
                                       show_copy_button=True, elem_id="resumo3")
+                sum_tab3 = gr.Dataframe(label="Resumo compacto", wrap=True)
 
-    # Clique do botão — retorna outputs incluindo os 3 resumos compactos (sum_tab1 no R1; R2 e R3 herdados via texto/tabelas)
+    # Clique do botão — retorna outputs incluindo os 3 resumos compactos
     evt = btn.click(
         fn=ui_run,
         inputs=[arquivo, max_niveis, alpha, do_ks, tags],
         outputs=[
             status_md, img_hist, img_box,
             out_txt1, out_box1, out_qq1, out_tab1, out_ph1, resumo1, sum_tab1,
-            out_txt2, out_box2, out_qq2, out_tab2, out_ph2, resumo2,
-            out_txt3, out_box3, out_qq3, out_tab3, out_ph3, resumo3
+            out_txt2, out_box2, out_qq2, out_tab2, out_ph2, resumo2, sum_tab2,
+            out_txt3, out_box3, out_qq3, out_tab3, out_ph3, resumo3, sum_tab3
         ]
     )
 
@@ -694,8 +715,8 @@ with gr.Blocks(title="ANOVA — Ames Housing (UnB/PPCA)", css=CUSTOM_CSS) as dem
         outputs=[
             status_md, img_hist, img_box,
             out_txt1, out_box1, out_qq1, out_tab1, out_ph1, resumo1, sum_tab1,
-            out_txt2, out_box2, out_qq2, out_tab2, out_ph2, resumo2,
-            out_txt3, out_box3, out_qq3, out_tab3, out_ph3, resumo3,
+            out_txt2, out_box2, out_qq2, out_tab2, out_ph2, resumo2, sum_tab2,
+            out_txt3, out_box3, out_qq3, out_tab3, out_ph3, resumo3, sum_tab3,
             btn, tags, preset
         ]
     )
