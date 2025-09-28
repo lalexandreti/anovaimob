@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 # PPCA/UnB — Ames Housing
 # ANOVA em SalePrice / Preço de venda — com escolha automática do teste e pós-hoc
-# Escolhendo 3 características exatas ou lsitando o resultado de 3 presets (A, B ou C) c/ dropdown das etiquetas de escolha.
+# Escolhendo 3 características exatas ou listando o resultado de 3 presets (A, B ou C) c/ dropdown das etiquetas de escolha.
 
 import os, io, math, re, unicodedata, traceback
 from typing import Optional, List, Tuple, Dict
@@ -42,19 +42,27 @@ DEFAULT_DATA_CANDIDATES = [
     "ames_traduzido.csv",
 ]
 
-# ============== NOVO: PRESETS E LISTA CURADA ==============
+# ============== PRESETS E LISTA CURADA ==============
 
+# Presets agora usam as CHAVES (rótulos PT) de FEATURE_ALIASES,
+# garantindo que existam no CheckboxGroup e que resolve_feature consiga mapear:
 PRESETS = {
-    "A – bairro / estilo_casa / estilo_telhado": ["bairro", "estilo_casa", "estilo_telhado"],
-    "B – aquecimento / sistema_eletrico / ar_condicionado_central": ["aquecimento", "sistema_eletrico", "ar_condicionado_central"],
-    "C – ano_construcao / ano_reforma_ou_adicao / condicao_geral_1a10": ["ano_construcao", "ano_reforma_ou_adicao", "condicao_geral_1a10"],
+    "A – Bairro / Estilo da Casa / Tipo de Telhado": [
+        "Bairro", "Estilo da Casa", "Tipo de Telhado"
+    ],
+    "B – Aquecimento / Elétrica / Ar Condicionado Central": [
+        "Aquecimento", "Elétrica", "Ar Condicionado Central"
+    ],
+    "C – Ano de Construção (Q1..Q4) / Ano de Reforma (Q1..Q4) / Condição Geral": [
+        "Ano de Construção (Q1..Q4)", "Ano de Reforma (Q1..Q4)", "Condição Geral"
+    ],
 }
 
-# usados no painel (retira “características extras”)
+# Usados no painel (se precisar de uma lista “curada” interna)
 CURATED_FEATURES_EN = [
     "Neighborhood", "HouseStyle", "RoofStyle",
     "Heating", "Electrical", "CentralAir",
-    "YearBuilt", "Year Remod/Add", "OverallCond",
+    "YearBuilt_Q", "YearRemodAdd_Q", "OverallCond",
 ]
 
 # ================== UTILS ==================
@@ -131,6 +139,7 @@ FEATURE_ALIASES: Dict[str, List[str]] = {
     "Ar Condicionado Central": ["CentralAir", "ArCondicionadoCentral", "Ar Condicionado Central"],
     "Fundação": ["Foundation", "Fundacao", "Fundação"],
     "Aquecimento": ["Heating", "Aquecimento"],
+    "Elétrica": ["Electrical", "Eletrica", "Elétrica"],
     # Materiais / exterior
     "Material Exterior (1)": ["Exterior1st", "MaterialExterior1", "RevestimentoExterno1", "Material Exterior 1"],
     "Material Exterior (2)": ["Exterior2nd", "MaterialExterior2", "RevestimentoExterno2", "Material Exterior 2"],
@@ -150,17 +159,17 @@ FEATURE_ALIASES: Dict[str, List[str]] = {
     # Via pública / beco
     "Condição da Rua": ["Street", "Rua", "TipoRua"],
     "Condição do Beco": ["Alley", "Beco"],
-    # parte elétrica
-    "Elétrica": ["Electrical", "Eletrica", "Elétrica"],
-    #ano que foi contruída e reformada
+    # Quartis (criadas no carregamento)
     "Ano de Construção (Q1..Q4)": ["YearBuilt_Q"],
     "Ano de Reforma (Q1..Q4)": ["YearRemodAdd_Q"],
 }
 
+# Corrigido: faltava vírgula após "YearRemodAdd_Q"
 LEGACY_TAGS_EN = [
     "Neighborhood", "GarageType", "GarageFinish", "GarageCond", "GarageQual",
-    "FireplaceQu", "OverallCond", "OverallQual", "Electrical", 
-    "HouseStyle", "BldgType", "CentralAir", "Foundation", "Heating", "YearBuilt_Q", "YearRemodAdd_Q"
+    "FireplaceQu", "OverallCond", "OverallQual", "Electrical",
+    "HouseStyle", "BldgType", "CentralAir", "Foundation", "Heating",
+    "YearBuilt_Q", "YearRemodAdd_Q",
     "Exterior1st", "Exterior2nd", "MasVnrType", "RoofStyle", "RoofMatl",
     "KitchenQual", "BsmtQual", "BsmtCond", "BsmtExposure", "LotShape",
     "LotConfig", "MSZoning", "Street", "Alley",
@@ -193,7 +202,7 @@ def listar_categoricas(df: pd.DataFrame, max_card: int = 30) -> List[str]:
                 out.append(c)
     return sorted(out)
 
-# ============== NOVO: preparar YearBuilt_Q / YearRemodAdd_Q ==============
+# ============== QUARTIS ==============
 
 def _ensure_quartile_cols(df: pd.DataFrame) -> pd.DataFrame:
     df = df.copy()
@@ -249,7 +258,7 @@ def eda_basica(df: pd.DataFrame, target_col: str):
 
     return "\n".join(texto), hist_np, box_np
 
-# ============== TESTES (mantidos) =================
+# ============== TESTES =================
 
 def _qqplot(residuos: np.ndarray, titulo: str) -> np.ndarray:
     fig = plt.figure(figsize=(5,5))
@@ -335,7 +344,7 @@ def montar_resumo(carac_exib: str, carac_col: str, explic_md: str, target_col: s
             f"os pressupostos foram avaliados ({sh}; {le}). "
             f"Adotou-se {metodo.replace('**','')}. Detalhes e comparações no apêndice.")
 
-# ============== PIPELINE de 1 CARACTERÍSTICA (mantido) ==============
+# ============== PIPELINE de 1 CARACTERÍSTICA ==============
 
 def analisar_caracteristica(df, carac_exib_ou_col, target_col, max_niveis, alpha=0.05, run_ks=False):
     try:
@@ -396,7 +405,7 @@ def analisar_caracteristica(df, carac_exib_ou_col, target_col, max_niveis, alpha
     except Exception as e:
         return _msg_err(f"Erro ao analisar '{carac_exib_ou_col}': {e}\n{traceback.format_exc()}"), None, None, None, None, None, None, ""
 
-# ============== UI TEXTOS (mantidos) ==============
+# ============== UI TEXTOS ==============
 
 HEADER_MD = f"""
 # 🧪 ANOVA — Ames Housing / Ames traduzido (UnB/PPCA)
@@ -422,6 +431,18 @@ label.svelte-1ipelgc input[type="checkbox"] + span {
   margin-left: auto; margin-right: auto; display: block;
 }
 """
+
+# ============== VALIDAÇÃO EXTRA ==============
+
+def validar_features(df: pd.DataFrame, labels: List[str]) -> Tuple[List[str], List[str]]:
+    """Retorna (ok, faltando) com base no mapeamento resolve_feature."""
+    ok, faltando = [], []
+    for lab in labels:
+        if resolve_feature(lab, df) is not None:
+            ok.append(lab)
+        else:
+            faltando.append(lab)
+    return ok, faltando
 
 # ============== UI CALLBACKS ==============
 
@@ -456,12 +477,15 @@ def ui_run(arquivo, max_niveis, alpha, do_ks, chosen_tags, etiqueta_col):
 
     # limitar/validar seleção (exatamente 3)
     selected = list(chosen_tags or [])
-    enable_btn = (len(selected) == 3)
+    selected_ok, faltando = validar_features(df, selected)
+    if faltando:
+        status += "\n\n" + _msg_warn(f"As seguintes características não foram encontradas na base: {', '.join(faltando)}")
+    enable_btn = (len(selected_ok) == 3)
 
-    # roda somente se 3 selecionadas; senão retorna vazios
+    # roda somente se 3 válidas; senão retorna vazios
     outs = []
     if enable_btn:
-        for lab in selected:
+        for lab in selected_ok:
             outs.append(analisar_caracteristica(df, lab, target_col, int(max_niveis), float(alpha), bool(do_ks)))
     while len(outs) < 3:
         outs.append(("", None, None, None, None, None, None, ""))
@@ -484,23 +508,15 @@ def on_tags_change(selected_list):
     n = 0 if selected_list is None else len(selected_list)
     return gr.update(interactive=(n == 3))
 
-def on_preset_change(preset_key, df_tags):
-    # df_tags: opções atuais do CheckboxGroup (display side), usamos os rótulos da UI
-    chosen_en = PRESETS.get(preset_key, [])
-    # mapeia EN para rótulos PT definidos em FEATURE_ALIASES (ou usa o próprio EN)
-    chosen_display = []
-    for en in chosen_en:
-        # tenta achar uma key PT cujo alias resolva em 'en'
-        found = None
-        for pt_label, aliases in FEATURE_ALIASES.items():
-            for al in aliases:
-                if _norm(al) == _norm(en):
-                    found = pt_label
-                    break
-            if found: break
-        chosen_display.append(found or en)
-    # habilita apenas se 3
-    return gr.update(value=chosen_display, choices=df_tags), gr.update(interactive=(len(chosen_display) == 3))
+def on_preset_change(preset_key, df_tag_labels):
+    """preset_key = chave do preset; df_tag_labels = lista de rótulos exibidos no CheckboxGroup."""
+    chosen_display = PRESETS.get(preset_key, [])
+    # marca apenas opções existentes no CheckboxGroup:
+    chosen_display = [x for x in chosen_display if x in df_tag_labels]
+    return (
+        gr.update(value=chosen_display, choices=df_tag_labels),
+        gr.update(interactive=(len(chosen_display) == 3))
+    )
 
 # ============== UI BUILD ==============
 
@@ -528,14 +544,14 @@ with gr.Blocks(title="ANOVA — Ames Housing (UnB/PPCA)", css=CUSTOM_CSS) as dem
                 value=None
             )
 
-            # Lista curada de características (retiramos extras; escolher exatamente 3)
+            # Lista de características exibidas (rótulos PT das FEATURE_ALIASES)
             tags = gr.CheckboxGroup(
                 label="Características (escolha exatamente 3)",
-                choices=list(FEATURE_ALIASES.keys()),  # exibimos os rótulos PT configurados acima
+                choices=list(FEATURE_ALIASES.keys()),
                 value=[]
             )
 
-            # Dropdown de etiqueta (todas as categóricas; informativo/para futura lógica)
+            # Dropdown de etiqueta (todas as categóricas; informativo/plugável depois)
             etiqueta_col = gr.Dropdown(
                 label="Etiqueta (lista com todas as colunas categóricas)",
                 choices=[], value=None, allow_custom_value=False
@@ -598,10 +614,10 @@ with gr.Blocks(title="ANOVA — Ames Housing (UnB/PPCA)", css=CUSTOM_CSS) as dem
         ]
     )
 
-    # Habilita/desabilita o botão quando o usuário muda as tags
+    # Habilita/desabilita o botão quando o usuário muda as tags (precisa ter 3)
     tags.change(fn=on_tags_change, inputs=[tags], outputs=[btn])
 
-    # Aplicar preset: troca seleção de 'tags' e já define o estado do botão
+    # Aplicar preset: seta as 3 tags (já em PT) e habilita o botão
     preset.change(
         fn=on_preset_change,
         inputs=[preset, gr.State(list(FEATURE_ALIASES.keys()))],
