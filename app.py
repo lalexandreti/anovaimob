@@ -106,7 +106,7 @@ TARGET_ALIASES = [
     "SalePrice", "Sale Price", "Sale_Price",
     "PrecoVenda", "PreçoVenda", "Preço_Venda", "Preco_Venda",
     "Preco de Venda", "Preço de Venda", "ValorVenda", "Valor_Venda",
-    ]
+]
 
 def detectar_target(df: pd.DataFrame) -> Optional[str]:
     cols = list(df.columns)
@@ -122,7 +122,7 @@ def detectar_target(df: pd.DataFrame) -> Optional[str]:
 
 # ============== ETIQUETAS & ALIASES ==============
 
-FEATURE_ALIASES: Dict[str, List[str]] = [
+FEATURE_ALIASES: Dict[str, List[str]] = {
     # Localização
     "Bairro": ["Neighborhood", "Bairro", "Bairros"],
     # Garagem
@@ -165,7 +165,7 @@ FEATURE_ALIASES: Dict[str, List[str]] = [
     # Quartis (criadas no carregamento)
     "Ano de Construção (Q1..Q4)": ["YearBuilt_Q"],
     "Ano de Reforma (Q1..Q4)": ["YearRemodAdd_Q"],
-    ]
+}
 
 LEGACY_TAGS_EN = [
     "Neighborhood", "GarageType", "GarageFinish", "GarageCond", "GarageQual",
@@ -175,20 +175,24 @@ LEGACY_TAGS_EN = [
     "Exterior1st", "Exterior2nd", "MasVnrType", "RoofStyle", "RoofMatl",
     "KitchenQual", "BsmtQual", "BsmtCond", "BsmtExposure", "LotShape",
     "LotConfig", "MSZoning", "Street", "Alley",
-    ]
+]
 
 def resolve_feature(display_or_column: str, df: pd.DataFrame) -> Optional[str]:
     cols = list(df.columns)
     normmap = {_norm(c): c for c in cols}
+    # Já é coluna real?
     if _norm(display_or_column) in normmap:
         return normmap[_norm(display_or_column)]
+    # Mapa PT→EN/coluna real
     if display_or_column in FEATURE_ALIASES:
         for al in FEATURE_ALIASES[display_or_column]:
             if _norm(al) in normmap:
                 return normmap[_norm(al)]
+    # Legacy EN diretos
     for al in LEGACY_TAGS_EN:
         if _norm(display_or_column) == _norm(al) and _norm(al) in normmap:
             return normmap[_norm(al)]
+    # Heurística
     key = _norm(display_or_column)
     for c in cols:
         if key and (key in _norm(c) or _norm(c) in key):
@@ -209,12 +213,12 @@ def listar_categoricas(df: pd.DataFrame, max_card: int = 30) -> List[str]:
 YEARBUILT_ALIASES = [
     "YearBuilt", "AnoConstrucao", "AnoConstrução", "Ano de Construção",
     "Ano_Construcao", "Ano_Construção"
-    ]
+]
 YEARREMOD_ALIASES = [
     "YearRemodAdd", "AnoReforma", "Ano de Reforma", "AnoReformaOuAdicao",
     "Ano Reforma ou Adição", "Ano_Reforma", "Ano_Reforma_ou_Adicao",
     "Ano de Reforma ou Adição"
-    ]
+]
 
 def _find_col(df: pd.DataFrame, candidates: List[str]) -> Optional[str]:
     cand_norm = {_norm(x) for x in candidates}
@@ -513,7 +517,8 @@ def ui_run(arquivo, max_niveis, alpha, do_ks, chosen_tags, etiqueta_col):
                 "", None, None, pd.DataFrame(), pd.DataFrame(), "", pd.DataFrame(),
                 "", None, None, pd.DataFrame(), pd.DataFrame(), "",
                 "", None, None, pd.DataFrame(), pd.DataFrame(), "",
-                [], False)
+                gr.update(choices=[], value=None),  # dropdown
+                gr.update(interactive=False))       # botão
 
     target_col = detectar_target(df)
     if target_col is None:
@@ -521,7 +526,8 @@ def ui_run(arquivo, max_niveis, alpha, do_ks, chosen_tags, etiqueta_col):
                 "", None, None, pd.DataFrame(), pd.DataFrame(), "", pd.DataFrame(),
                 "", None, None, pd.DataFrame(), pd.DataFrame(), "",
                 "", None, None, pd.DataFrame(), pd.DataFrame(), "",
-                _all_categorical_columns(df, int(max_niveis)), False)
+                gr.update(choices=_all_categorical_columns(df, int(max_niveis)), value=None),
+                gr.update(interactive=False))
 
     resumo, hist_np, box_np = eda_basica(df, target_col)
     status = msg + "\n\n" + resumo
@@ -552,8 +558,8 @@ def ui_run(arquivo, max_niveis, alpha, do_ks, chosen_tags, etiqueta_col):
         (ph2 if isinstance(ph2, pd.DataFrame) else pd.DataFrame()), r2,
         t3, b3, q3, (tab3 if isinstance(tab3, pd.DataFrame) else pd.DataFrame()),
         (ph3 if isinstance(ph3, pd.DataFrame) else pd.DataFrame()), r3,
-        etiqueta_choices,
-        enable_btn
+        gr.update(choices=etiqueta_choices, value=None),   # atualiza dropdown (choices)
+        gr.update(interactive=enable_btn)                  # habilita/desabilita botão
     )
 
 def on_tags_change(selected_list):
@@ -643,11 +649,11 @@ with gr.Blocks(title="ANOVA — Ames Housing (UnB/PPCA)", css=CUSTOM_CSS) as dem
                     out_qq1  = gr.Image(type="numpy", label="QQ-plot dos resíduos",
                                         interactive=False, show_download_button=False)
                 with gr.Row():
-                    out_tab1 = gr.Dataframe(label="Teste global (ANOVA / Welch / Kruskal)", wrap=True)
-                    out_ph1  = gr.Dataframe(label="Pós-hoc (Tukey / Games-Howell)", wrap=True)
+                    out_tab1 = gr.Dataframe(label="Teste global (ANOVA / Welch / Kruskal)", interactive=False)
+                    out_ph1  = gr.Dataframe(label="Pós-hoc (Tukey / Games-Howell)", interactive=False)
                 resumo1  = gr.Textbox(label="Resumo para relatório", lines=10, max_lines=50,
                                       show_copy_button=True, elem_id="resumo1")
-                sum_tab1 = gr.Dataframe(label="Resumo compacto", wrap=True)
+                sum_tab1 = gr.Dataframe(label="Resumo compacto", interactive=False)
 
             # ===== Resultado 2 =====
             with gr.Accordion("📊 Resultado 2 — Detalhes", open=False):
@@ -656,8 +662,8 @@ with gr.Blocks(title="ANOVA — Ames Housing (UnB/PPCA)", css=CUSTOM_CSS) as dem
                     out_box2 = gr.Image(type="numpy", interactive=False, show_download_button=False)
                     out_qq2  = gr.Image(type="numpy", interactive=False, show_download_button=False)
                 with gr.Row():
-                    out_tab2 = gr.Dataframe(wrap=True)
-                    out_ph2  = gr.Dataframe(wrap=True)
+                    out_tab2 = gr.Dataframe(interactive=False)
+                    out_ph2  = gr.Dataframe(interactive=False)
                 resumo2  = gr.Textbox(label="Resumo para relatório", lines=10, max_lines=50,
                                       show_copy_button=True, elem_id="resumo2")
 
@@ -668,8 +674,8 @@ with gr.Blocks(title="ANOVA — Ames Housing (UnB/PPCA)", css=CUSTOM_CSS) as dem
                     out_box3 = gr.Image(type="numpy", interactive=False, show_download_button=False)
                     out_qq3  = gr.Image(type="numpy", interactive=False, show_download_button=False)
                 with gr.Row():
-                    out_tab3 = gr.Dataframe(wrap=True)
-                    out_ph3  = gr.Dataframe(wrap=True)
+                    out_tab3 = gr.Dataframe(interactive=False)
+                    out_ph3  = gr.Dataframe(interactive=False)
                 resumo3  = gr.Textbox(label="Resumo para relatório", lines=10, max_lines=50,
                                       show_copy_button=True, elem_id="resumo3")
 
@@ -682,8 +688,8 @@ with gr.Blocks(title="ANOVA — Ames Housing (UnB/PPCA)", css=CUSTOM_CSS) as dem
             out_txt1, out_box1, out_qq1, out_tab1, out_ph1, resumo1, sum_tab1,
             out_txt2, out_box2, out_qq2, out_tab2, out_ph2, resumo2,
             out_txt3, out_box3, out_qq3, out_tab3, out_ph3, resumo3,
-            etiqueta_col,  # atualiza choices
-            btn            # atualiza habilitação (interactive)
+            etiqueta_col,  # atualiza choices (via gr.update)
+            btn            # atualiza habilitação (interactive, via gr.update)
         ]
     )
 
