@@ -495,11 +495,15 @@ def analisar_caracteristica(df, carac_exib_ou_col, target_col, max_niveis, alpha
 # --------------------------
 
 HEADER_MD = f"""
-# 🧪 ANOVA — Ames Housing, usando uma tabela traduzida (UnB/PPCA)
+# 🏡🏬 ANOVA — Ames Housing, usando uma tabela traduzida (UnB/PPCA) 🌆🏭
 
-Aplicação desenvolvida pelo Mestrando **{AUTHOR_NAME}**.
+- **Mestrando:** {AUTHOR_NAME}
+- **Análise Estatística de Dados e Informações - PPCA/UnB**
+- **Setembro de 2025**
 
-Selecione **exatamente 3 características** ou use um **preset (A/B/C)**. O botão **RODAR** só habilita com 3.
+Selecione **exatamente 3 características** ou use um dos 3 **presets (A, B ou C) já estudados e analisados para verificar os resultados encontrados**. 
+Importante, o botão **RODAR** só fica habilitado quando selecionadas as 3 características dos imoveis.
+Use o botão LIMPAR, após uma consulta para não estourar o CACHE da aplicação.
 """
 
 FOOTER_MD = """
