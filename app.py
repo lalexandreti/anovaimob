@@ -122,7 +122,7 @@ def detectar_target(df: pd.DataFrame) -> Optional[str]:
 
 # ============== ETIQUETAS & ALIASES ==============
 
-FEATURE_ALIASES: Dict[str, List[str]] = {
+FEATURE_ALIASES: Dict[str, List[str]] = [
     # Localização
     "Bairro": ["Neighborhood", "Bairro", "Bairros"],
     # Garagem
