@@ -1,8 +1,7 @@
 # -*- coding: utf-8 -*-
-# PPCA/UnB — Tarefa 3 (Ames Housing)
+# PPCA/UnB — Ames Housing
 # ANOVA em SalePrice / Preço de venda — com escolha automática do teste e pós-hoc
-# Compatível com base original (EN) e traduzida (PT). Inclui menu rápido, extras como dropdowns,
-# limite de 5 etiquetas e gráficos sem opção de upload/download.
+# Escolhendo 3 características exatas ou lsitando o resultado de 3 presets (A, B ou C) c/ dropdown das etiquetas de escolha.
 
 import os, io, math, re, unicodedata, traceback
 from typing import Optional, List, Tuple, Dict
@@ -30,8 +29,8 @@ import scikit_posthocs as sp  # se posthoc_gameshowell não existir, caímos no 
 AUTHOR_NAME = "Luiz Alexandre Rodrigues Silva"
 
 ASSETS = {
-    "top_logo": "assets/MARCADOR.png",     # marcador UnB (topo)
-    "ppca_logo": "assets/logo_ppca.png",   # logo PPCA logo abaixo
+    "top_logo": "assets/MARCADOR.png",
+    "ppca_logo": "assets/logo_ppca.png",
 }
 
 DEFAULT_DATA_CANDIDATES = [
@@ -41,6 +40,21 @@ DEFAULT_DATA_CANDIDATES = [
     "ames.csv",
     "AmesHousing.csv",
     "ames_traduzido.csv",
+]
+
+# ============== NOVO: PRESETS E LISTA CURADA ==============
+
+PRESETS = {
+    "A – Neighborhood / HouseStyle / RoofStyle": ["Neighborhood", "HouseStyle", "RoofStyle"],
+    "B – Heating / Electrical / CentralAir": ["Heating", "Electrical", "CentralAir"],
+    "C – YearBuilt(Q1..Q4) / YearRemodAdd(Q1..Q4) / OverallCond": ["YearBuilt_Q", "YearRemodAdd_Q", "OverallCond"],
+}
+
+# usados no painel (retira “características extras”)
+CURATED_FEATURES_EN = [
+    "Neighborhood", "HouseStyle", "RoofStyle",
+    "Heating", "Electrical", "CentralAir",
+    "YearBuilt_Q", "YearRemodAdd_Q", "OverallCond",
 ]
 
 # ================== UTILS ==================
@@ -53,7 +67,6 @@ def _msg_warn(s: str) -> str: return f"⚠️ {s}"
 def _msg_err(s: str) -> str:  return f"❌ {s}"
 
 def _fig_to_numpy(fig) -> np.ndarray:
-    """Converte fig matplotlib em ndarray para gr.Image(type='numpy')."""
     buf = io.BytesIO()
     fig.savefig(buf, format="png", bbox_inches="tight")
     plt.close(fig)
@@ -67,7 +80,6 @@ def _to_csv_bytes(df: Optional[pd.DataFrame]) -> Optional[bytes]:
     return None
 
 def _norm(s: str) -> str:
-    """Normaliza texto: minúsculas, sem acento, alfanumérico apenas."""
     if s is None:
         return ""
     s = str(s)
@@ -138,12 +150,17 @@ FEATURE_ALIASES: Dict[str, List[str]] = {
     # Via pública / beco
     "Condição da Rua": ["Street", "Rua", "TipoRua"],
     "Condição do Beco": ["Alley", "Beco"],
+    # parte elétrica
+    "Elétrica": ["Electrical", "Eletrica", "Elétrica"],
+    #ano que foi contruída e reformada
+    "Ano de Construção (Q1..Q4)": ["YearBuilt_Q"],
+    "Ano de Reforma (Q1..Q4)": ["YearRemodAdd_Q"],
 }
 
 LEGACY_TAGS_EN = [
     "Neighborhood", "GarageType", "GarageFinish", "GarageCond", "GarageQual",
-    "FireplaceQu", "OverallCond", "OverallQual",
-    "HouseStyle", "BldgType", "CentralAir", "Foundation", "Heating",
+    "FireplaceQu", "OverallCond", "OverallQual", "Electrical", 
+    "HouseStyle", "BldgType", "CentralAir", "Foundation", "Heating", "YearBuilt_Q", "YearRemodAdd_Q"
     "Exterior1st", "Exterior2nd", "MasVnrType", "RoofStyle", "RoofMatl",
     "KitchenQual", "BsmtQual", "BsmtCond", "BsmtExposure", "LotShape",
     "LotConfig", "MSZoning", "Street", "Alley",
@@ -152,23 +169,15 @@ LEGACY_TAGS_EN = [
 def resolve_feature(display_or_column: str, df: pd.DataFrame) -> Optional[str]:
     cols = list(df.columns)
     normmap = {_norm(c): c for c in cols}
-
-    # já é uma coluna real?
     if _norm(display_or_column) in normmap:
         return normmap[_norm(display_or_column)]
-
-    # procurar nas etiquetas PT
     if display_or_column in FEATURE_ALIASES:
         for al in FEATURE_ALIASES[display_or_column]:
             if _norm(al) in normmap:
                 return normmap[_norm(al)]
-
-    # nomes EN comuns
     for al in LEGACY_TAGS_EN:
         if _norm(display_or_column) == _norm(al) and _norm(al) in normmap:
             return normmap[_norm(al)]
-
-    # heurística simples
     key = _norm(display_or_column)
     for c in cols:
         if key and (key in _norm(c) or _norm(c) in key):
@@ -184,23 +193,23 @@ def listar_categoricas(df: pd.DataFrame, max_card: int = 30) -> List[str]:
                 out.append(c)
     return sorted(out)
 
-def build_available_tags(df: pd.DataFrame, max_card: int) -> Tuple[List[str], List[str]]:
-    """Retorna (etiquetas PT que mapeiam no DF, lista de categóricas reais p/ extras)."""
-    cols = list(df.columns)
-    normmap = {_norm(c): c for c in cols}
-    display_tags = []
-    for display_name, aliases in FEATURE_ALIASES.items():
-        for al in aliases:
-            if _norm(al) in normmap:
-                col = normmap[_norm(al)]
-                k = df[col].nunique(dropna=True)
-                if 2 <= k <= max_card:
-                    display_tags.append(display_name)
-                    break
-    extra_choices = listar_categoricas(df, max_card=max_card)
-    if not display_tags:
-        display_tags = extra_choices[:10]
-    return display_tags, extra_choices
+# ============== NOVO: preparar YearBuilt_Q / YearRemodAdd_Q ==============
+
+def _ensure_quartile_cols(df: pd.DataFrame) -> pd.DataFrame:
+    df = df.copy()
+    if "YearBuilt" in df.columns and "YearBuilt_Q" not in df.columns:
+        s = pd.to_numeric(df["YearBuilt"], errors="coerce")
+        try:
+            df["YearBuilt_Q"] = pd.qcut(s, 4, labels=["Q1","Q2","Q3","Q4"])
+        except Exception:
+            df["YearBuilt_Q"] = pd.cut(s, bins=4, labels=["Q1","Q2","Q3","Q4"])
+    if "YearRemodAdd" in df.columns and "YearRemodAdd_Q" not in df.columns:
+        s = pd.to_numeric(df["YearRemodAdd"], errors="coerce")
+        try:
+            df["YearRemodAdd_Q"] = pd.qcut(s, 4, labels=["Q1","Q2","Q3","Q4"])
+        except Exception:
+            df["YearRemodAdd_Q"] = pd.cut(s, bins=4, labels=["Q1","Q2","Q3","Q4"])
+    return df
 
 # ============== DADOS & EDA ==============
 
@@ -208,10 +217,12 @@ def carregar_dados(arquivo: Optional[gr.File]):
     try:
         if arquivo is not None and hasattr(arquivo, "name"):
             df = pd.read_csv(arquivo.name)
+            df = _ensure_quartile_cols(df)
             return df, _msg_ok(f"CSV carregado do upload: {os.path.basename(arquivo.name)}")
         for p in DEFAULT_DATA_CANDIDATES:
             if os.path.exists(p):
                 df = pd.read_csv(p)
+                df = _ensure_quartile_cols(df)
                 return df, _msg_ok(f"CSV carregado de: {p}")
         return None, _msg_warn("Nenhum CSV encontrado. Envie um arquivo ou coloque data/ames*.csv no repositório.")
     except Exception as e:
@@ -238,10 +249,9 @@ def eda_basica(df: pd.DataFrame, target_col: str):
 
     return "\n".join(texto), hist_np, box_np
 
-# ============== TESTES =================
+# ============== TESTES (mantidos) =================
 
 def _qqplot(residuos: np.ndarray, titulo: str) -> np.ndarray:
-    """QQ-plot corrigido: desenha no ax passado (evita figura em branco)."""
     fig = plt.figure(figsize=(5,5))
     ax = fig.add_subplot(111)
     sm.ProbPlot(residuos).qqplot(line="45", ax=ax)
@@ -253,16 +263,13 @@ def teste_pressupostos(y: pd.Series, g: pd.Series, run_ks=False):
     model = smf.ols("y ~ C(g)", data=df_tmp).fit()
     residuos = model.resid
     sh_stat, sh_p = stats.shapiro(residuos)
-
     groups = [df_tmp.loc[df_tmp["g"] == lvl, "y"].values for lvl in df_tmp["g"].unique()]
     lev_stat, lev_p = stats.levene(*groups, center="median")
-
     ks_stat, ks_p = (np.nan, np.nan)
     if run_ks:
         std = residuos.std(ddof=1) or 1.0
         z = (residuos - residuos.mean()) / std
         ks_stat, ks_p = stats.kstest(z, "norm")
-
     return {
         "model": model,
         "residuos": residuos,
@@ -294,7 +301,6 @@ def posthoc_tukey(y, g):
     return pd.DataFrame(tuk.summary().data[1:], columns=tuk.summary().data[0])
 
 def posthoc_games_howell(y, g):
-    """Usa scikit-posthocs; se indisponível, fallback para pingouin."""
     df_tmp = pd.DataFrame({"y": y, "g": g}).dropna()
     try:
         return sp.posthoc_gameshowell(df_tmp, val_col="y", group_col="g", p_adjust=None)
@@ -329,7 +335,7 @@ def montar_resumo(carac_exib: str, carac_col: str, explic_md: str, target_col: s
             f"os pressupostos foram avaliados ({sh}; {le}). "
             f"Adotou-se {metodo.replace('**','')}. Detalhes e comparações no apêndice.")
 
-# ============== PIPELINE de 1 CARACTERÍSTICA ==============
+# ============== PIPELINE de 1 CARACTERÍSTICA (mantido) ==============
 
 def analisar_caracteristica(df, carac_exib_ou_col, target_col, max_niveis, alpha=0.05, run_ks=False):
     try:
@@ -390,22 +396,15 @@ def analisar_caracteristica(df, carac_exib_ou_col, target_col, max_niveis, alpha
     except Exception as e:
         return _msg_err(f"Erro ao analisar '{carac_exib_ou_col}': {e}\n{traceback.format_exc()}"), None, None, None, None, None, None, ""
 
-# ============== UI TEXTOS ==============
+# ============== UI TEXTOS (mantidos) ==============
 
 HEADER_MD = f"""
 # 🧪 ANOVA — Ames Housing / Ames traduzido (UnB/PPCA)
 
 Aplicação desenvolvida pelo Mestrando **{AUTHOR_NAME}**.
 
-Investiga, via **ANOVA**, se características (ex.: **Bairro**, **Tipo de Garagem**, **Qualidade da Lareira**, **Condição/Qualidade Geral**)
-influenciam o **preço médio de venda**. A aplicação verifica os **pressupostos** (normalidade/homocedasticidade).
-Se violados, usa **alternativas robustas** (Welch, Kruskal–Wallis) e **pós-hoc** adequado (Tukey / Games-Howell), com justificativa automática.
-
-**Como usar:**
-1) Carregue a base (EN ou PT).  
-2) Selecione até **5 etiquetas**; use também o **menu rápido** e/ou os **extras**.  
-3) Ajuste **Top-N** (máx. de níveis) para categorias com muitos níveis (ex.: Bairro).  
-4) Clique **RODAR** para ver EDA, teste global e pós-hoc.
+Agora: selecione **exatamente 3 características** ou use um **preset (A/B/C)**. O botão **RODAR** só habilita com 3.
+Além disso, há um **Dropdown de Etiqueta** com todas as colunas categóricas possíveis (inclui *_Q).
 """
 
 FOOTER_MD = """
@@ -414,7 +413,6 @@ Programa de Pós-Graduação em Computação Aplicada (PPCA) — Universidade de
 """
 
 CUSTOM_CSS = """
-/* Estilo "pill" nas etiquetas e centralização de logos */
 label.svelte-1ipelgc input[type="checkbox"] + span {
   border-radius: 999px !important;
   padding: 6px 12px !important;
@@ -425,16 +423,25 @@ label.svelte-1ipelgc input[type="checkbox"] + span {
 }
 """
 
-# ============== UI CALLBACK ==============
+# ============== UI CALLBACKS ==============
 
-def ui_run(arquivo, max_niveis, alpha, do_ks, chosen_tags, menu_rapido, extra1, extra2):
+def _all_categorical_columns(df: pd.DataFrame, max_card: int = 30) -> List[str]:
+    cats = []
+    for c in df.columns:
+        if df[c].dtype == "object" or str(df[c].dtype) == "category" or c.endswith("_Q") or df[c].dtype == "bool":
+            k = df[c].nunique(dropna=True) if hasattr(df[c], "nunique") else 0
+            if 2 <= k <= max_card:
+                cats.append(c)
+    return sorted(set(cats))
+
+def ui_run(arquivo, max_niveis, alpha, do_ks, chosen_tags, etiqueta_col):
     df, msg = carregar_dados(arquivo)
     if df is None:
         return (msg, None, None,
                 "", None, None, None, None, "",
                 "", None, None, None, None, "",
                 "", None, None, None, None, "",
-                [], [], [])
+                [], False)  # etiqueta choices, habilitação do botão
 
     target_col = detectar_target(df)
     if target_col is None:
@@ -442,45 +449,20 @@ def ui_run(arquivo, max_niveis, alpha, do_ks, chosen_tags, menu_rapido, extra1, 
                 "", None, None, None, None, "",
                 "", None, None, None, None, "",
                 "", None, None, None, None, "",
-                [], [], [])
+                _all_categorical_columns(df, int(max_niveis)), False)
 
     resumo, hist_np, box_np = eda_basica(df, target_col)
     status = msg + "\n\n" + resumo
 
-    # etiquetas disponíveis e sugestões para extras (dinâmicos)
-    display_tags, extra_choices = build_available_tags(df, max_card=int(max_niveis))
-
-    # --- LIMITE DE 5 ETIQUETAS ---
+    # limitar/validar seleção (exatamente 3)
     selected = list(chosen_tags or [])
-    note = ""
-    if len(selected) > 5:
-        note = _msg_warn(f"Você selecionou {len(selected)} etiquetas; apenas as 5 primeiras foram consideradas.")
-        selected = selected[:5]
+    enable_btn = (len(selected) == 3)
 
-    # montar lista de features (etiquetas + menu rápido + extras)
-    features_in = []
-    for lab in selected:
-        features_in.append(lab)
-    if menu_rapido:
-        features_in.append(menu_rapido)
-    for lab in [extra1, extra2]:
-        if lab:
-            features_in.append(lab)
-
-    # resolve cada uma para a coluna real do DF
-    features_cols = []
-    for lab in features_in:
-        col = resolve_feature(lab, df)
-        if col and col not in features_cols:
-            features_cols.append(col)
-    # ainda garante no máximo 5
-    features_cols = features_cols[:5]
-
+    # roda somente se 3 selecionadas; senão retorna vazios
     outs = []
-    for col in features_cols[:3]:  # mostramos 3 blocos
-        label = next((d for d, aliases in FEATURE_ALIASES.items()
-                      if col in [resolve_feature(a, df) for a in aliases]), col)
-        outs.append(analisar_caracteristica(df, label, target_col, int(max_niveis), float(alpha), bool(do_ks)))
+    if enable_btn:
+        for lab in selected:
+            outs.append(analisar_caracteristica(df, lab, target_col, int(max_niveis), float(alpha), bool(do_ks)))
     while len(outs) < 3:
         outs.append(("", None, None, None, None, None, None, ""))
 
@@ -488,24 +470,42 @@ def ui_run(arquivo, max_niveis, alpha, do_ks, chosen_tags, menu_rapido, extra1, 
     (t2, b2, q2, tab2, ph2, csv2a, csv2b, r2), \
     (t3, b3, q3, tab3, ph3, csv3a, csv3b, r3) = outs[:3]
 
-    if note:
-        status = status + "\n\n" + note
-
-    # devolve também as listas para atualizar os choices dinâmicos
+    etiqueta_choices = _all_categorical_columns(df, int(max_niveis))
     return (
         status, hist_np, box_np,
         t1, b1, q1, tab1, ph1, r1,
         t2, b2, q2, tab2, ph2, r2,
         t3, b3, q3, tab3, ph3, r3,
-        display_tags,     # choices do CheckboxGroup (etiquetas PT)
-        display_tags,     # choices do menu rápido (mesma lista)
-        extra_choices     # choices dos extras (colunas categóricas reais)
+        etiqueta_choices,  # atualiza dropdown
+        enable_btn        # informa se botão deve estar habilitado
     )
+
+def on_tags_change(selected_list):
+    n = 0 if selected_list is None else len(selected_list)
+    return gr.update(interactive=(n == 3))
+
+def on_preset_change(preset_key, df_tags):
+    # df_tags: opções atuais do CheckboxGroup (display side), usamos os rótulos da UI
+    chosen_en = PRESETS.get(preset_key, [])
+    # mapeia EN para rótulos PT definidos em FEATURE_ALIASES (ou usa o próprio EN)
+    chosen_display = []
+    for en in chosen_en:
+        # tenta achar uma key PT cujo alias resolva em 'en'
+        found = None
+        for pt_label, aliases in FEATURE_ALIASES.items():
+            for al in aliases:
+                if _norm(al) == _norm(en):
+                    found = pt_label
+                    break
+            if found: break
+        chosen_display.append(found or en)
+    # habilita apenas se 3
+    return gr.update(value=chosen_display, choices=df_tags), gr.update(interactive=(len(chosen_display) == 3))
 
 # ============== UI BUILD ==============
 
 with gr.Blocks(title="ANOVA — Ames Housing (UnB/PPCA)", css=CUSTOM_CSS) as demo:
-    # Logos (MARCADOR em cima, PPCA logo logo abaixo)
+    # Logos
     with gr.Column():
         if _file_or_none(ASSETS["top_logo"]):
             gr.Image(value=ASSETS["top_logo"], show_download_button=False, interactive=False, label="", height=140)
@@ -521,30 +521,28 @@ with gr.Blocks(title="ANOVA — Ames Housing (UnB/PPCA)", css=CUSTOM_CSS) as dem
             alpha = gr.Slider(0.001, 0.10, value=0.05, step=0.001, label="Nível de significância (α)")
             do_ks = gr.Checkbox(value=False, label="Rodar KS nos resíduos (diagnóstico extra)")
 
-            gr.Markdown("### Escolha por **etiquetas** (até 5) ou use o **menu rápido** / **extras**:")
-            tags = gr.CheckboxGroup(choices=list(FEATURE_ALIASES.keys()), label="Etiquetas de características (PT)")
-
-            # estados para transportar as choices sem virar "valor" dos componentes
-            st_tags_choices  = gr.State([])
-            st_menu_choices  = gr.State([])
-            st_extra_choices = gr.State([])
-
-            # >>> Botão imediatamente após as etiquetas <<<
-            btn = gr.Button("RODAR", variant="primary")
-
-            # Depois do botão, o menu rápido e os extras
-            menu_rapido = gr.Dropdown(
-                choices=[], label="Características do imóvel (menu rápido)",
-                multiselect=False, allow_custom_value=False
+            # Presets A/B/C
+            preset = gr.Radio(
+                label="Situações pré-definidas",
+                choices=list(PRESETS.keys()),
+                value=None
             )
-            extra1 = gr.Dropdown(
-                choices=[], label="Característica extra 1 (pode digitar outro nome)",
-                multiselect=False, allow_custom_value=True
+
+            # Lista curada de características (retiramos extras; escolher exatamente 3)
+            tags = gr.CheckboxGroup(
+                label="Características (escolha exatamente 3)",
+                choices=list(FEATURE_ALIASES.keys()),  # exibimos os rótulos PT configurados acima
+                value=[]
             )
-            extra2 = gr.Dropdown(
-                choices=[], label="Característica extra 2 (pode digitar outro nome)",
-                multiselect=False, allow_custom_value=True
+
+            # Dropdown de etiqueta (todas as categóricas; informativo/para futura lógica)
+            etiqueta_col = gr.Dropdown(
+                label="Etiqueta (lista com todas as colunas categóricas)",
+                choices=[], value=None, allow_custom_value=False
             )
+
+            # Botão RODAR começa desabilitado; será habilitado por change/preset
+            btn = gr.Button("RODAR", variant="primary", interactive=False)
 
         with gr.Column(scale=2):
             status_md = gr.Markdown()
@@ -571,10 +569,8 @@ with gr.Blocks(title="ANOVA — Ames Housing (UnB/PPCA)", css=CUSTOM_CSS) as dem
             # Resultado 2
             gr.Markdown("### Resultado 2")
             out_txt2 = gr.Markdown()
-            out_box2 = gr.Image(type="numpy",
-                                interactive=False, show_download_button=False)
-            out_qq2  = gr.Image(type="numpy",
-                                interactive=False, show_download_button=False)
+            out_box2 = gr.Image(type="numpy", interactive=False, show_download_button=False)
+            out_qq2  = gr.Image(type="numpy", interactive=False, show_download_button=False)
             out_tab2 = gr.Dataframe(wrap=True)
             out_ph2  = gr.Dataframe(wrap=True)
             resumo2  = gr.Textbox(label="Resumo para relatório")
@@ -582,42 +578,34 @@ with gr.Blocks(title="ANOVA — Ames Housing (UnB/PPCA)", css=CUSTOM_CSS) as dem
             # Resultado 3
             gr.Markdown("### Resultado 3")
             out_txt3 = gr.Markdown()
-            out_box3 = gr.Image(type="numpy",
-                                interactive=False, show_download_button=False)
-            out_qq3  = gr.Image(type="numpy",
-                                interactive=False, show_download_button=False)
+            out_box3 = gr.Image(type="numpy", interactive=False, show_download_button=False)
+            out_qq3  = gr.Image(type="numpy", interactive=False, show_download_button=False)
             out_tab3 = gr.Dataframe(wrap=True)
             out_ph3  = gr.Dataframe(wrap=True)
             resumo3  = gr.Textbox(label="Resumo para relatório")
 
-    # Clique do botão — devolve também as listas para atualizar choices dinamicamente (em States)
+    # Clique do botão — também devolve as choices para o dropdown de etiqueta e o estado de habilitação do botão
     evt = btn.click(
         fn=ui_run,
-        inputs=[arquivo, max_niveis, alpha, do_ks, tags, menu_rapido, extra1, extra2],
+        inputs=[arquivo, max_niveis, alpha, do_ks, tags, etiqueta_col],
         outputs=[
             status_md, img_hist, img_box,
             out_txt1, out_box1, out_qq1, out_tab1, out_ph1, resumo1,
             out_txt2, out_box2, out_qq2, out_tab2, out_ph2, resumo2,
             out_txt3, out_box3, out_qq3, out_tab3, out_ph3, resumo3,
-            st_tags_choices,     # listas como State (evita erro de "Value: 'Tipo de Garagem'")
-            st_menu_choices,
-            st_extra_choices
+            etiqueta_col,  # atualiza choices
+            btn            # atualiza habilitação (interactive)
         ]
     )
 
-    # Atualiza os choices do CheckboxGroup e dos Dropdowns com as listas retornadas
-    def _update_choices_dynamic(tags_choices, menu_choices, extra_choices):
-        return (
-            gr.CheckboxGroup.update(choices=tags_choices, value=None),  # limpa seleção antiga
-            gr.Dropdown.update(choices=menu_choices, value=None),
-            gr.Dropdown.update(choices=extra_choices, value=None),
-            gr.Dropdown.update(choices=extra_choices, value=None),
-        )
+    # Habilita/desabilita o botão quando o usuário muda as tags
+    tags.change(fn=on_tags_change, inputs=[tags], outputs=[btn])
 
-    evt.then(
-        fn=_update_choices_dynamic,
-        inputs=[st_tags_choices, st_menu_choices, st_extra_choices],
-        outputs=[tags, menu_rapido, extra1, extra2]
+    # Aplicar preset: troca seleção de 'tags' e já define o estado do botão
+    preset.change(
+        fn=on_preset_change,
+        inputs=[preset, gr.State(list(FEATURE_ALIASES.keys()))],
+        outputs=[tags, btn]
     )
 
     gr.Markdown(FOOTER_MD)
