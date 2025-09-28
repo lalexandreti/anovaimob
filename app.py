@@ -1,7 +1,8 @@
 # -*- coding: utf-8 -*-
 # PPCA/UnB — Ames Housing
 # ANOVA em SalePrice / Preço de venda — com escolha automática do teste e pós-hoc
-# Escolhendo 3 características exatas ou listando o resultado de 3 presets (A, B ou C) c/ dropdown das etiquetas de escolha.
+# Seleção de 3 características exatas ou 3 presets (A/B/C) e dropdown de etiquetas.
+# Agora com botão "Limpar" para resetar outputs/seleções e evitar acúmulo de estado.
 
 import os, io, math, re, unicodedata, traceback
 from typing import Optional, List, Tuple, Dict
@@ -44,8 +45,7 @@ DEFAULT_DATA_CANDIDATES = [
 
 # ============== PRESETS E LISTA CURADA ==============
 
-# Presets agora usam as CHAVES (rótulos PT) de FEATURE_ALIASES,
-# garantindo que existam no CheckboxGroup e que resolve_feature consiga mapear:
+# Presets usam as CHAVES (rótulos PT) de FEATURE_ALIASES.
 PRESETS = {
     "A – Bairro / Estilo da Casa / Tipo de Telhado": [
         "Bairro", "Estilo da Casa", "Tipo de Telhado"
@@ -58,7 +58,6 @@ PRESETS = {
     ],
 }
 
-# Usados no painel (se precisar de uma lista “curada” interna)
 CURATED_FEATURES_EN = [
     "Neighborhood", "HouseStyle", "RoofStyle",
     "Heating", "Electrical", "CentralAir",
@@ -75,12 +74,16 @@ def _msg_warn(s: str) -> str: return f"⚠️ {s}"
 def _msg_err(s: str) -> str:  return f"❌ {s}"
 
 def _fig_to_numpy(fig) -> np.ndarray:
+    """Converte fig matplotlib em ndarray para gr.Image(type='numpy') e libera memória."""
     buf = io.BytesIO()
     fig.savefig(buf, format="png", bbox_inches="tight")
     plt.close(fig)
     buf.seek(0)
     im = Image.open(buf).convert("RGBA")
-    return np.array(im)
+    arr = np.array(im)
+    im.close()
+    buf.close()
+    return arr
 
 def _to_csv_bytes(df: Optional[pd.DataFrame]) -> Optional[bytes]:
     if isinstance(df, pd.DataFrame) and not df.empty:
@@ -164,7 +167,7 @@ FEATURE_ALIASES: Dict[str, List[str]] = {
     "Ano de Reforma (Q1..Q4)": ["YearRemodAdd_Q"],
 }
 
-# Corrigido: faltava vírgula após "YearRemodAdd_Q"
+# Corrigido: vírgula após "YearRemodAdd_Q"
 LEGACY_TAGS_EN = [
     "Neighborhood", "GarageType", "GarageFinish", "GarageCond", "GarageQual",
     "FireplaceQu", "OverallCond", "OverallQual", "Electrical",
@@ -408,16 +411,16 @@ def analisar_caracteristica(df, carac_exib_ou_col, target_col, max_niveis, alpha
 # ============== UI TEXTOS ==============
 
 HEADER_MD = f"""
-# 🧪 ANOVA — Ames Housing / Ames traduzido (UnB/PPCA)
+# 🧪 ANOVA — Ames Housing, usando uma tabela traduzida (UnB/PPCA)
 
 Aplicação desenvolvida pelo Mestrando **{AUTHOR_NAME}**.
 
-Agora: selecione **exatamente 3 características** ou use um **preset (A/B/C)**. O botão **RODAR** só habilita com 3.
-Além disso, há um **Dropdown de Etiqueta** com todas as colunas categóricas possíveis (inclui *_Q).
+Selecione **exatamente 3 características** ou use um dos **presets (A/B/C)**. O botão **RODAR** só habilita com 3 selecionados.
+Após a primeira consulta, limpe o buffer, clicando no botão LIMPAR para que a aplicação tenha uma melhor performance.
 """
 
 FOOTER_MD = """
-Compatível com bases Ames em inglês ou traduzidas (colunas com acentos/espaços).
+Compatível com a base Ames Housing em inglês ou traduzidas (colunas com acentos/espaços).
 Programa de Pós-Graduação em Computação Aplicada (PPCA) — Universidade de Brasília (UnB).
 """
 
@@ -459,17 +462,17 @@ def ui_run(arquivo, max_niveis, alpha, do_ks, chosen_tags, etiqueta_col):
     df, msg = carregar_dados(arquivo)
     if df is None:
         return (msg, None, None,
-                "", None, None, None, None, "",
-                "", None, None, None, None, "",
-                "", None, None, None, None, "",
-                [], False)  # etiqueta choices, habilitação do botão
+                "", None, None, pd.DataFrame(), pd.DataFrame(), "",
+                "", None, None, pd.DataFrame(), pd.DataFrame(), "",
+                "", None, None, pd.DataFrame(), pd.DataFrame(), "",
+                [], False)
 
     target_col = detectar_target(df)
     if target_col is None:
         return (_msg_err("Não encontrei a coluna alvo (ex.: 'SalePrice' ou 'Preço de Venda')."), None, None,
-                "", None, None, None, None, "",
-                "", None, None, None, None, "",
-                "", None, None, None, None, "",
+                "", None, None, pd.DataFrame(), pd.DataFrame(), "",
+                "", None, None, pd.DataFrame(), pd.DataFrame(), "",
+                "", None, None, pd.DataFrame(), pd.DataFrame(), "",
                 _all_categorical_columns(df, int(max_niveis)), False)
 
     resumo, hist_np, box_np = eda_basica(df, target_col)
@@ -497,9 +500,12 @@ def ui_run(arquivo, max_niveis, alpha, do_ks, chosen_tags, etiqueta_col):
     etiqueta_choices = _all_categorical_columns(df, int(max_niveis))
     return (
         status, hist_np, box_np,
-        t1, b1, q1, tab1, ph1, r1,
-        t2, b2, q2, tab2, ph2, r2,
-        t3, b3, q3, tab3, ph3, r3,
+        t1, b1, q1, (tab1 if isinstance(tab1, pd.DataFrame) else pd.DataFrame()),
+        (ph1 if isinstance(ph1, pd.DataFrame) else pd.DataFrame()), r1,
+        t2, b2, q2, (tab2 if isinstance(tab2, pd.DataFrame) else pd.DataFrame()),
+        (ph2 if isinstance(ph2, pd.DataFrame) else pd.DataFrame()), r2,
+        t3, b3, q3, (tab3 if isinstance(tab3, pd.DataFrame) else pd.DataFrame()),
+        (ph3 if isinstance(ph3, pd.DataFrame) else pd.DataFrame()), r3,
         etiqueta_choices,  # atualiza dropdown
         enable_btn        # informa se botão deve estar habilitado
     )
@@ -516,6 +522,23 @@ def on_preset_change(preset_key, df_tag_labels):
     return (
         gr.update(value=chosen_display, choices=df_tag_labels),
         gr.update(interactive=(len(chosen_display) == 3))
+    )
+
+# ---- novo: limpeza completa da interface ----
+def ui_clear():
+    """Reseta outputs, desmarca seleções/preset e desabilita botão Rodar."""
+    empty_df = pd.DataFrame()
+    none_img = None
+    empty_txt = ""
+    return (
+        empty_txt, none_img, none_img,                     # status, hist, box do alvo
+        empty_txt, none_img, none_img, empty_df, empty_df, empty_txt,  # bloco 1
+        empty_txt, none_img, none_img, empty_df, empty_df, empty_txt,  # bloco 2
+        empty_txt, none_img, none_img, empty_df, empty_df, empty_txt,  # bloco 3
+        gr.update(choices=[], value=None),                 # etiqueta_col
+        gr.update(interactive=False),                      # btn (desabilita)
+        gr.update(value=[]),                               # tags (desmarca)
+        gr.update(value=None)                              # preset (limpa)
     )
 
 # ============== UI BUILD ==============
@@ -551,14 +574,15 @@ with gr.Blocks(title="ANOVA — Ames Housing (UnB/PPCA)", css=CUSTOM_CSS) as dem
                 value=[]
             )
 
-            # Dropdown de etiqueta (todas as categóricas; informativo/plugável depois)
+            # Dropdown de etiqueta (todas as categóricas; atualiza ao rodar)
             etiqueta_col = gr.Dropdown(
                 label="Etiqueta (lista com todas as colunas categóricas)",
                 choices=[], value=None, allow_custom_value=False
             )
 
-            # Botão RODAR começa desabilitado; será habilitado por change/preset
-            btn = gr.Button("RODAR", variant="primary", interactive=False)
+            with gr.Row():
+                btn = gr.Button("RODAR", variant="primary", interactive=False)
+                btn_clear = gr.Button("Limpar", variant="secondary")  # <-- NOVO
 
         with gr.Column(scale=2):
             status_md = gr.Markdown()
@@ -600,7 +624,7 @@ with gr.Blocks(title="ANOVA — Ames Housing (UnB/PPCA)", css=CUSTOM_CSS) as dem
             out_ph3  = gr.Dataframe(wrap=True)
             resumo3  = gr.Textbox(label="Resumo para relatório")
 
-    # Clique do botão — também devolve as choices para o dropdown de etiqueta e o estado de habilitação do botão
+    # Clique do botão — devolve também as choices para o dropdown de etiqueta e o estado de habilitação do botão
     evt = btn.click(
         fn=ui_run,
         inputs=[arquivo, max_niveis, alpha, do_ks, tags, etiqueta_col],
@@ -622,6 +646,19 @@ with gr.Blocks(title="ANOVA — Ames Housing (UnB/PPCA)", css=CUSTOM_CSS) as dem
         fn=on_preset_change,
         inputs=[preset, gr.State(list(FEATURE_ALIASES.keys()))],
         outputs=[tags, btn]
+    )
+
+    # ---- NOVO: botão LIMPAR (reset geral) ----
+    btn_clear.click(
+        fn=ui_clear,
+        inputs=None,
+        outputs=[
+            status_md, img_hist, img_box,
+            out_txt1, out_box1, out_qq1, out_tab1, out_ph1, resumo1,
+            out_txt2, out_box2, out_qq2, out_tab2, out_ph2, resumo2,
+            out_txt3, out_box3, out_qq3, out_tab3, out_ph3, resumo3,
+            etiqueta_col, btn, tags, preset
+        ]
     )
 
     gr.Markdown(FOOTER_MD)
