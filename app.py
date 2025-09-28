@@ -2,7 +2,7 @@
 # PPCA/UnB — Ames Housing
 # ANOVA em SalePrice / Preço de venda — com escolha automática do teste e pós-hoc
 # Seleção de 3 características exatas ou 3 presets (A/B/C) e dropdown de etiquetas.
-# Agora com botão "Limpar" para resetar outputs/seleções e evitar acúmulo de estado.
+# Inclui botão "Limpar" (reset) e criação de YearBuilt_Q / YearRemodAdd_Q a partir de colunas EN/PT.
 
 import os, io, math, re, unicodedata, traceback
 from typing import Optional, List, Tuple, Dict
@@ -45,7 +45,6 @@ DEFAULT_DATA_CANDIDATES = [
 
 # ============== PRESETS E LISTA CURADA ==============
 
-# Presets usam as CHAVES (rótulos PT) de FEATURE_ALIASES.
 PRESETS = {
     "A – Bairro / Estilo da Casa / Tipo de Telhado": [
         "Bairro", "Estilo da Casa", "Tipo de Telhado"
@@ -205,22 +204,55 @@ def listar_categoricas(df: pd.DataFrame, max_card: int = 30) -> List[str]:
                 out.append(c)
     return sorted(out)
 
-# ============== QUARTIS ==============
+# ============== QUARTIS (EN ↔ PT) ==============
+
+# Aliases das colunas base para gerar os quartis (normalizados com _norm)
+YEARBUILT_ALIASES = [
+    "YearBuilt", "AnoConstrucao", "AnoConstrução", "Ano de Construção", "Ano_Construcao", "Ano_Construção"
+]
+YEARREMOD_ALIASES = [
+    "YearRemodAdd", "AnoReforma", "Ano de Reforma", "AnoReformaOuAdicao",
+    "Ano Reforma ou Adição", "Ano_Reforma", "Ano_Reforma_ou_Adicao", "Ano de Reforma ou Adição"
+]
+
+def _find_col(df: pd.DataFrame, candidates: List[str]) -> Optional[str]:
+    cand_norm = {_norm(x) for x in candidates}
+    for c in df.columns:
+        if _norm(c) in cand_norm:
+            return c
+    return None
 
 def _ensure_quartile_cols(df: pd.DataFrame) -> pd.DataFrame:
     df = df.copy()
-    if "YearBuilt" in df.columns and "YearBuilt_Q" not in df.columns:
-        s = pd.to_numeric(df["YearBuilt"], errors="coerce")
-        try:
-            df["YearBuilt_Q"] = pd.qcut(s, 4, labels=["Q1","Q2","Q3","Q4"])
-        except Exception:
-            df["YearBuilt_Q"] = pd.cut(s, bins=4, labels=["Q1","Q2","Q3","Q4"])
-    if "YearRemodAdd" in df.columns and "YearRemodAdd_Q" not in df.columns:
-        s = pd.to_numeric(df["YearRemodAdd"], errors="coerce")
-        try:
-            df["YearRemodAdd_Q"] = pd.qcut(s, 4, labels=["Q1","Q2","Q3","Q4"])
-        except Exception:
-            df["YearRemodAdd_Q"] = pd.cut(s, bins=4, labels=["Q1","Q2","Q3","Q4"])
+
+    # YearBuilt_Q
+    if "YearBuilt_Q" not in df.columns:
+        src_yb = None
+        if "YearBuilt" in df.columns:
+            src_yb = "YearBuilt"
+        else:
+            src_yb = _find_col(df, YEARBUILT_ALIASES)
+        if src_yb is not None:
+            s = pd.to_numeric(df[src_yb], errors="coerce")
+            try:
+                df["YearBuilt_Q"] = pd.qcut(s, 4, labels=["Q1","Q2","Q3","Q4"])
+            except Exception:
+                df["YearBuilt_Q"] = pd.cut(s, bins=4, labels=["Q1","Q2","Q3","Q4"])
+
+    # YearRemodAdd_Q
+    if "YearRemodAdd_Q" not in df.columns:
+        src_yr = None
+        if "YearRemodAdd" in df.columns:
+            src_yr = "YearRemodAdd"
+        else:
+            src_yr = _find_col(df, YEARREMOD_ALIASES)
+        if src_yr is not None:
+            s = pd.to_numeric(df[src_yr], errors="coerce")
+            try:
+                df["YearRemodAdd_Q"] = pd.qcut(s, 4, labels=["Q1","Q2","Q3","Q4"])
+            except Exception:
+                df["YearRemodAdd_Q"] = pd.cut(s, bins=4, labels=["Q1","Q2","Q3","Q4"])
+
     return df
 
 # ============== DADOS & EDA ==============
@@ -415,12 +447,12 @@ HEADER_MD = f"""
 
 Aplicação desenvolvida pelo Mestrando **{AUTHOR_NAME}**.
 
-Selecione **exatamente 3 características** ou use um dos **presets (A/B/C)**. O botão **RODAR** só habilita com 3 selecionados.
-Após a primeira consulta, limpe o buffer, clicando no botão LIMPAR para que a aplicação tenha uma melhor performance.
+Selecione **exatamente 3 características** ou use um **preset (A/B/C)**. O botão **RODAR** só habilita com 3.
+Há também um **Dropdown de Etiqueta** com todas as colunas categóricas possíveis (inclui *_Q).
 """
 
 FOOTER_MD = """
-Compatível com a base Ames Housing em inglês ou traduzidas (colunas com acentos/espaços).
+Compatível com bases Ames em inglês ou traduzidas (colunas com acentos/espaços).
 Programa de Pós-Graduação em Computação Aplicada (PPCA) — Universidade de Brasília (UnB).
 """
 
@@ -485,7 +517,6 @@ def ui_run(arquivo, max_niveis, alpha, do_ks, chosen_tags, etiqueta_col):
         status += "\n\n" + _msg_warn(f"As seguintes características não foram encontradas na base: {', '.join(faltando)}")
     enable_btn = (len(selected_ok) == 3)
 
-    # roda somente se 3 válidas; senão retorna vazios
     outs = []
     if enable_btn:
         for lab in selected_ok:
@@ -506,8 +537,8 @@ def ui_run(arquivo, max_niveis, alpha, do_ks, chosen_tags, etiqueta_col):
         (ph2 if isinstance(ph2, pd.DataFrame) else pd.DataFrame()), r2,
         t3, b3, q3, (tab3 if isinstance(tab3, pd.DataFrame) else pd.DataFrame()),
         (ph3 if isinstance(ph3, pd.DataFrame) else pd.DataFrame()), r3,
-        etiqueta_choices,  # atualiza dropdown
-        enable_btn        # informa se botão deve estar habilitado
+        etiqueta_choices,
+        enable_btn
     )
 
 def on_tags_change(selected_list):
@@ -515,16 +546,13 @@ def on_tags_change(selected_list):
     return gr.update(interactive=(n == 3))
 
 def on_preset_change(preset_key, df_tag_labels):
-    """preset_key = chave do preset; df_tag_labels = lista de rótulos exibidos no CheckboxGroup."""
     chosen_display = PRESETS.get(preset_key, [])
-    # marca apenas opções existentes no CheckboxGroup:
     chosen_display = [x for x in chosen_display if x in df_tag_labels]
     return (
         gr.update(value=chosen_display, choices=df_tag_labels),
         gr.update(interactive=(len(chosen_display) == 3))
     )
 
-# ---- novo: limpeza completa da interface ----
 def ui_clear():
     """Reseta outputs, desmarca seleções/preset e desabilita botão Rodar."""
     empty_df = pd.DataFrame()
@@ -544,7 +572,6 @@ def ui_clear():
 # ============== UI BUILD ==============
 
 with gr.Blocks(title="ANOVA — Ames Housing (UnB/PPCA)", css=CUSTOM_CSS) as demo:
-    # Logos
     with gr.Column():
         if _file_or_none(ASSETS["top_logo"]):
             gr.Image(value=ASSETS["top_logo"], show_download_button=False, interactive=False, label="", height=140)
@@ -560,21 +587,18 @@ with gr.Blocks(title="ANOVA — Ames Housing (UnB/PPCA)", css=CUSTOM_CSS) as dem
             alpha = gr.Slider(0.001, 0.10, value=0.05, step=0.001, label="Nível de significância (α)")
             do_ks = gr.Checkbox(value=False, label="Rodar KS nos resíduos (diagnóstico extra)")
 
-            # Presets A/B/C
             preset = gr.Radio(
                 label="Situações pré-definidas",
                 choices=list(PRESETS.keys()),
                 value=None
             )
 
-            # Lista de características exibidas (rótulos PT das FEATURE_ALIASES)
             tags = gr.CheckboxGroup(
                 label="Características (escolha exatamente 3)",
                 choices=list(FEATURE_ALIASES.keys()),
                 value=[]
             )
 
-            # Dropdown de etiqueta (todas as categóricas; atualiza ao rodar)
             etiqueta_col = gr.Dropdown(
                 label="Etiqueta (lista com todas as colunas categóricas)",
                 choices=[], value=None, allow_custom_value=False
@@ -582,7 +606,7 @@ with gr.Blocks(title="ANOVA — Ames Housing (UnB/PPCA)", css=CUSTOM_CSS) as dem
 
             with gr.Row():
                 btn = gr.Button("RODAR", variant="primary", interactive=False)
-                btn_clear = gr.Button("Limpar", variant="secondary")  # <-- NOVO
+                btn_clear = gr.Button("Limpar", variant="secondary")
 
         with gr.Column(scale=2):
             status_md = gr.Markdown()
@@ -624,7 +648,6 @@ with gr.Blocks(title="ANOVA — Ames Housing (UnB/PPCA)", css=CUSTOM_CSS) as dem
             out_ph3  = gr.Dataframe(wrap=True)
             resumo3  = gr.Textbox(label="Resumo para relatório")
 
-    # Clique do botão — devolve também as choices para o dropdown de etiqueta e o estado de habilitação do botão
     evt = btn.click(
         fn=ui_run,
         inputs=[arquivo, max_niveis, alpha, do_ks, tags, etiqueta_col],
@@ -638,17 +661,14 @@ with gr.Blocks(title="ANOVA — Ames Housing (UnB/PPCA)", css=CUSTOM_CSS) as dem
         ]
     )
 
-    # Habilita/desabilita o botão quando o usuário muda as tags (precisa ter 3)
     tags.change(fn=on_tags_change, inputs=[tags], outputs=[btn])
 
-    # Aplicar preset: seta as 3 tags (já em PT) e habilita o botão
     preset.change(
         fn=on_preset_change,
         inputs=[preset, gr.State(list(FEATURE_ALIASES.keys()))],
         outputs=[tags, btn]
     )
 
-    # ---- NOVO: botão LIMPAR (reset geral) ----
     btn_clear.click(
         fn=ui_clear,
         inputs=None,
