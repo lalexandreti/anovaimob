@@ -106,7 +106,7 @@ TARGET_ALIASES = [
     "SalePrice", "Sale Price", "Sale_Price",
     "PrecoVenda", "PreçoVenda", "Preço_Venda", "Preco_Venda",
     "Preco de Venda", "Preço de Venda", "ValorVenda", "Valor_Venda",
-]
+    ]
 
 def detectar_target(df: pd.DataFrame) -> Optional[str]:
     cols = list(df.columns)
